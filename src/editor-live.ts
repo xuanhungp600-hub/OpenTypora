@@ -9,7 +9,7 @@ import {
 } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import type { MarkdownConfig } from '@lezer/markdown'
-import { Fragment, TableGrid, TaskBox } from './editor-widgets'
+import { Fragment, TableGrid, TaskBox, NoteMark } from './editor-widgets'
 import { formulaPreview } from './live-formula'
 
 const underline = { resolve: 'Underline' }
@@ -182,6 +182,63 @@ function crossMarker(view: EditorView, decorations: DecorationSet, direction: 1 
   return true
 }
 
+// Lazily index references once per document revision, independent of caret moves.
+const notesCache = new WeakMap<EditorState['doc'], Map<number, { to: number; widget: NoteMark }>>()
+function notes(state: EditorState) {
+  const doc = state.doc
+  const cached = notesCache.get(doc)
+  if (cached) return cached
+  const marks = new Map<number, { to: number; widget: NoteMark }>()
+  const definitions = new Map<string, { from: number; to: number; text: string }>()
+  const refs: { id: string; from: number; to: number }[] = []
+  if (doc.length > threshold) return marks
+  const source = doc.toString()
+  const tree = syntaxTree(state)
+  for (const m of source.matchAll(/\[\^([^\]\s]+)\]/g)) {
+    const from = m.index!,
+      to = from + m[0].length
+    if (source[from - 1] === '\\') continue
+    let skip = false
+    for (let n: ReturnType<typeof tree.resolve> | null = tree.resolve(from + 1, 1); n; n = n.parent) {
+      if (
+        /^(?:InlineCode|FencedCode|CodeBlock|BlockMath|InlineFormula|Image|Table|HTMLBlock)$/.test(n.name)
+      ) {
+        skip = true
+        break
+      }
+    }
+    if (skip) continue
+    const line = doc.lineAt(from)
+    if (source[to] === ':' && /^[ ]{0,3}$/.test(source.slice(line.from, from))) {
+      definitions.set(m[1], { from, to: to + 1, text: source.slice(to + 1, line.to).trim() })
+    } else refs.push({ id: m[1], from, to })
+  }
+  const numbers = new Map<string, string>()
+  for (const { id, from, to } of refs) {
+    const def = definitions.get(id)
+    if (!def) continue
+    if (!numbers.has(id)) {
+      const label = String(numbers.size + 1)
+      numbers.set(id, label)
+      marks.set(def.from, {
+        to: def.to,
+        widget: new NoteMark(label + '.', '返回正文 · Ctrl+单击编辑标记', from + 2, true),
+      })
+    }
+    marks.set(from, {
+      to,
+      widget: new NoteMark(
+        '[' + numbers.get(id) + ']',
+        def.text + '\n单击编辑脚注 · Ctrl+单击编辑标记',
+        def.to,
+        false,
+      ),
+    })
+  }
+  notesCache.set(doc, marks)
+  return marks
+}
+
 function build(state: EditorState, path: string | null): DecorationSet {
   const result: Range<Decoration>[] = []
   const { doc, selection } = state
@@ -235,13 +292,19 @@ function build(state: EditorState, path: string | null): DecorationSet {
       }
     }
   }
+  const noteMarks = notes(state)
+  for (const [from, entry] of noteMarks) {
+    if (from < span.from || from > span.to || from < frontEnd || active(from, entry.to)) continue
+    result.push(Decoration.replace({ widget: entry.widget }).range(from, entry.to))
+  }
   syntaxTree(state).iterate({
     from: Math.min(span.from, doc.length),
     to: Math.min(span.to, doc.length),
     enter(ref) {
       const { name, from, to } = ref
       if (name === 'Document' || to <= from) return
-      if (from < frontEnd) return false
+      if (from < frontEnd || ((name === 'Link' || name === 'LinkReference') && noteMarks.has(from)))
+        return false
       const a = doc.lineAt(from),
         b = doc.lineAt(to)
       const solo = from === a.from && to === b.to
@@ -342,6 +405,11 @@ function build(state: EditorState, path: string | null): DecorationSet {
                 addLine(at, 'fence')
             }
           }
+          return false
+        }
+        case 'HTMLBlock':
+        case 'HTMLTag': {
+          if (/^<img\s[^>\n]+>$/i.test(state.sliceDoc(from, to)) && !inBlock(from, to)) show(from, to, solo)
           return false
         }
         case 'Image':

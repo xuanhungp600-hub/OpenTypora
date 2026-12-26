@@ -11,6 +11,7 @@ export const menus: Record<string, string[]> = {
     'save',
     'saveAs',
     'saveAll',
+    'versions',
     '-',
     'pdf',
     'html',
@@ -69,6 +70,7 @@ export const menus: Record<string, string[]> = {
   格式: [
     'bold',
     'italic',
+    'footnote',
     'underline',
     'strike',
     'highlight',
@@ -130,6 +132,8 @@ export const names: Record<string, string> = {
   save: '保存',
   saveAs: '另存为…',
   saveAll: '保存全部',
+  versions: '本地版本历史…',
+  footnote: '插入脚注',
   pdf: '导出 PDF…',
   html: '导出 HTML…',
   docx: '导出 Word…',
@@ -241,6 +245,7 @@ export const defaults: Record<string, string> = {
   fence: 'Ctrl+Shift+K',
   math: 'Ctrl+Shift+M',
   table: 'Ctrl+T',
+  footnote: 'Ctrl+Alt+F',
   bold: 'Ctrl+B',
   italic: 'Ctrl+I',
   strike: 'Alt+Shift+5',
@@ -279,9 +284,11 @@ const initial = {
   richPaste: true,
   sourceCopy: false,
   suggestions: true,
-  exportBreaks: false,
+  exportBreaks: true,
+  compactPrint: true,
   panel: 'outline',
   restore: true,
+  revisions: false,
   autosave: false,
   customCSS: '',
   customName: '',
@@ -409,7 +416,10 @@ export async function settings(section: string, changed: () => void) {
     if (section === 'settings') {
       page.innerHTML =
         row('显示格式工具栏', toggle('toolbar')) +
+        row('PDF 与打印使用紧凑排版', toggle('compactPrint')) +
         row('启动时恢复上次打开的文档', toggle('restore')) +
+        row('保留本地版本历史', toggle('revisions')) +
+        '<p>每份文档最多保留 10 份旧正文，按分钟合并，超过 100 万字符跳过。历史以明文保存在本机，关闭后仍可在文件菜单中查看或清除。</p>' +
         row('停止输入 2 秒后自动保存已有文件', toggle('autosave')) +
         '<p>未保存内容会暂存于本机以便意外退出时恢复。主动放弃的改动不会恢复。</p>' +
         row('最近打开的文件', '<button type="button" class="outline" id="clearHistory">清除记录</button>')

@@ -1,3 +1,4 @@
+import { prefs } from './config'
 import { render, enhance } from './render'
 import stylesheet from './render.css?raw'
 
@@ -74,6 +75,15 @@ export async function preparePrint(
   printing = true
   try {
     const node = await article(markdown, path)
+    node.classList.toggle('compact-print', prefs.compactPrint)
+    for (const rule of node.querySelectorAll(':scope > hr:not(.page-break)')) {
+      const after = rule.nextElementSibling
+      if (!after?.matches('p,section.footnotes')) continue
+      const unit = document.createElement('div')
+      unit.className = 'print-group'
+      rule.before(unit)
+      unit.append(rule, after)
+    }
     await mount(node)
     const oldTitle = document.title
     document.title = title

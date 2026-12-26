@@ -1,3 +1,4 @@
+import { esc, panel, dialog } from './ui'
 import { EditorView, WidgetType } from '@codemirror/view'
 import { render, renderInline, enhance } from './render'
 import { editCell, parseTable, reshape, type Operation } from './editor-table'
@@ -15,6 +16,39 @@ function hydrate(dom: HTMLElement, view: EditorView, path: string | null) {
     .finally(() => {
       if (dom.isConnected) view.requestMeasure()
     })
+}
+
+export class NoteMark extends WidgetType {
+  constructor(
+    readonly label: string,
+    readonly hint: string,
+    readonly destination: number,
+    readonly definition: boolean,
+  ) {
+    super()
+  }
+  eq(other: NoteMark) {
+    return (
+      this.label === other.label &&
+      this.hint === other.hint &&
+      this.destination === other.destination &&
+      this.definition === other.definition
+    )
+  }
+  toDOM(view: EditorView) {
+    const mark = document.createElement(this.definition ? 'span' : 'sup')
+    mark.className = 'if-note'
+    mark.textContent = this.label
+    mark.title = this.hint
+    mark.onmousedown = (e) => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      const start = view.posAtDOM(mark)
+      const at = e.ctrlKey ? start + 2 : this.destination
+      if (at >= 0 && at <= view.state.doc.length) reveal(view, at)
+    }
+    return mark
+  }
 }
 
 export class TaskBox extends WidgetType {
@@ -48,6 +82,69 @@ export class TaskBox extends WidgetType {
   }
 }
 
+export function enlarge(img: HTMLImageElement) {
+  if (!img.naturalWidth || !img.src.startsWith('data:image/')) return
+  const done = panel(img.alt || '查看原图', '<div id="largeImage"><img></div>', [], true)
+  const copy = dialog.querySelector<HTMLImageElement>('#largeImage img')!
+  copy.src = img.src
+  copy.alt = img.alt
+  copy.onclick = () => copy.classList.toggle('actual')
+  void done
+}
+
+function pictureControls(view: EditorView, root: HTMLElement, img: HTMLImageElement, source: string) {
+  const frame = document.createElement('span')
+  frame.className = 'if-picture'
+  img.replaceWith(frame)
+  frame.append(img)
+  const originalTitle = img.title
+  img.title = '单击编辑 · Ctrl+单击查看原图 · 拖动右下角调整宽度'
+  const grip = document.createElement('span')
+  grip.className = 'if-grip'
+  grip.title = '拖动缩放，保存为带宽度的 img 标签'
+  frame.append(grip)
+  grip.onpointerdown = (e) => {
+    if (e.button !== 0 || !img.naturalWidth) return
+    e.stopPropagation()
+    e.preventDefault()
+    const pos = view.posAtDOM(root)
+    const from = view.state.sliceDoc(pos, pos + source.length) === source ? pos : pos - source.length
+    if (from < 0 || view.state.sliceDoc(from, from + source.length) !== source) return
+    const before = img.style.width
+    const start = img.width
+    const original = view.state.doc
+    const src = img.dataset.image
+    if (!src) return
+    grip.setPointerCapture(e.pointerId)
+    grip.onpointermove = (ev) => {
+      img.style.width =
+        Math.min(
+          4096,
+          Math.max(
+            16,
+            start + Math.round((ev.clientX - e.clientX) * (root.classList.contains('if-block') ? 2 : 1)),
+          ),
+        ) + 'px'
+      view.requestMeasure()
+    }
+    const finish = () => {
+      grip.onpointermove = grip.onpointerup = grip.onpointercancel = null
+      img.style.width = before
+    }
+    grip.onpointercancel = finish
+    grip.onpointerup = () => {
+      const width = img.width
+      finish()
+      if (width === start || !root.isConnected || original !== view.state.doc) return
+      const title = img.title && originalTitle ? ' title="' + esc(originalTitle) + '"' : ''
+      const insert =
+        '<img src="' + esc(src) + '" alt="' + esc(img.alt) + '"' + title + ' width="' + width + '">'
+      view.dispatch({ changes: { from, to: from + source.length, insert }, userEvent: 'input.resize' })
+      view.focus()
+    }
+  }
+}
+
 export class Fragment extends WidgetType {
   constructor(
     readonly text: string,
@@ -70,9 +167,17 @@ export class Fragment extends WidgetType {
     root.className = 'prose ' + (this.block ? 'if-block' : 'if-inline')
     root.innerHTML = this.block ? render(this.text, this.context) : renderInline(this.text)
     root.title = root.querySelector('a') ? '单击编辑，Ctrl + 单击打开链接' : '单击编辑'
+    const image = root.querySelector<HTMLImageElement>('img[data-image]')
+    if (image && /^(?:!\[|<img\s)/i.test(this.text)) pictureControls(view, root, image, this.text)
     root.onmousedown = (event) => {
       if (event.button !== 0) return
       const target = event.target as HTMLElement
+      if (target.closest('.if-grip')) return
+      if (event.ctrlKey && target === image && image) {
+        event.preventDefault()
+        enlarge(image)
+        return
+      }
       if ((event.ctrlKey || event.metaKey) && target.closest('a')) return
       event.preventDefault()
       const position = view.posAtDOM(root)
@@ -112,6 +217,50 @@ const operations = [
   ['edit', '‹/›', '编辑表格源码'],
 ] as const
 
+// Widths are view preferences. Markdown table syntax has no column widths.
+const layouts = new WeakMap<EditorView, Map<number, number[]>>()
+function resizeColumns(view: EditorView, table: HTMLTableElement, at: number) {
+  const cells = Array.from(table.rows[0].cells)
+  if (cells.length < 2) return
+  let cache = layouts.get(view)
+  if (!cache) layouts.set(view, (cache = new Map()))
+  const saved = cache.get(at)
+  if (saved?.length === cells.length) cells.forEach((c, i) => (c.style.width = saved[i] + '%'))
+  cells.slice(0, -1).forEach((cell, i) => {
+    const grip = document.createElement('span')
+    grip.title = '拖动调整列宽 · 双击等分'
+    grip.className = 'if-col-grip'
+    cell.append(grip)
+    grip.onmousedown = (e) => {
+      e.stopPropagation()
+      e.preventDefault()
+    }
+    grip.ondblclick = () => {
+      cache!.delete(at)
+      cells.forEach((c) => (c.style.width = ''))
+      view.requestMeasure()
+    }
+    grip.onpointerdown = (e) => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      view.dom.querySelector<HTMLInputElement>('.if-cell')?.blur()
+      const sizes = cells.map((c) => c.getBoundingClientRect().width)
+      const total = sizes.reduce((a, b) => a + b, 0)
+      const pair = sizes[i] + sizes[i + 1]
+      const base = sizes[i]
+      grip.setPointerCapture(e.pointerId)
+      grip.onpointermove = (ev) => {
+        sizes[i] = Math.max(48, Math.min(pair - 48, base + ev.clientX - e.clientX))
+        sizes[i + 1] = pair - sizes[i]
+        const widths = sizes.map((s) => (s * 100) / total)
+        cache!.set(at, widths)
+        cells.forEach((c, k) => (c.style.width = widths[k] + '%'))
+        view.requestMeasure()
+      }
+      grip.onlostpointercapture = () => (grip.onpointermove = null)
+    }
+  })
+}
 export class TableGrid extends WidgetType {
   constructor(
     readonly text: string,
@@ -130,6 +279,9 @@ export class TableGrid extends WidgetType {
     root.dataset.from = String(this.from)
     const tools = document.createElement('div')
     tools.className = 'if-grid-tools'
+    const address = document.createElement('span')
+    address.className = 'if-address'
+    tools.append(address)
     const table = document.createElement('table')
     const head = table.createTHead()
     const body = table.createTBody()
@@ -180,6 +332,7 @@ export class TableGrid extends WidgetType {
     const scroller = document.createElement('div')
     scroller.className = 'if-grid-scroll'
     table.style.minWidth = align.length * 6 + 'em'
+    resizeColumns(view, table, this.from)
     scroller.appendChild(table)
     root.append(tools, scroller)
     hydrate(root, view, this.path)

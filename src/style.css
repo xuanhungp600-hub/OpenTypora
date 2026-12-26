@@ -908,3 +908,29 @@ dialog.wide {
     width: 17px;
   }
 }
+
+/* Contain sticky CodeMirror panels and autocomplete layers below app menus. */
+#pages,
+#preview {
+  isolation: isolate;
+}
+#popup {
+  z-index: 1000;
+}
+#preview [data-line] {
+  scroll-margin-top: 20px;
+}
+
+#revisionText {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 52vh;
+  overflow: auto;
+  padding: 16px;
+  background: var(--soft);
+  font: 15px/1.75 var(--font);
+  user-select: text;
+}
+#revision {
+  padding: 6px;
+}

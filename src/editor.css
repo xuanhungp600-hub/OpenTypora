@@ -414,3 +414,58 @@ body.focus .ink-writer:is(.if-live, .if-source) .cm-content > .cm-line:has(.cm-s
     transition: opacity 100ms ease;
   }
 }
+
+.ink-writer .if-note {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 0.78em;
+  font-weight: 600;
+  padding: 0 0.15em;
+}
+.ink-writer .if-note:hover {
+  text-decoration: underline;
+  background: var(--soft);
+}
+.ink-writer .cm-content {
+  line-break: strict;
+  word-break: normal;
+}
+
+.if-picture {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.if-picture .if-grip {
+  display: none;
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  background: var(--accent);
+  border: 2px solid var(--paper);
+  border-radius: 4px;
+  touch-action: none;
+}
+.if-picture:hover .if-grip {
+  display: block;
+}
+#largeImage {
+  max-height: 72vh;
+  overflow: auto;
+  text-align: center;
+}
+#largeImage img {
+  max-width: 100%;
+  cursor: zoom-in;
+}
+#largeImage img.actual {
+  max-width: none;
+  cursor: zoom-out;
+}
+#preview img {
+  cursor: zoom-in;
+}

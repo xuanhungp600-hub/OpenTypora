@@ -1,4 +1,6 @@
 import './style.css'
+import { enlarge } from './editor-widgets'
+import { showVersions } from './versions'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { listen } from '@tauri-apps/api/event'
@@ -210,6 +212,38 @@ function updateStats() {
   cursor()
   outline()
 }
+let previewTarget = 0
+let entryScroll = 0
+function previewAnchor(node: Element | null) {
+  if (!node) return
+  node.scrollIntoView({ block: 'start' })
+  previewTarget = Number(node.closest<HTMLElement>('[data-line]')?.dataset.line) || 0
+  entryScroll = preview.scrollTop
+}
+function readingLine() {
+  if (Math.abs(preview.scrollTop - entryScroll) < 4) return previewTarget
+  const y = preview.getBoundingClientRect().top + Math.min(110, preview.clientHeight * 0.2)
+  let line = 0
+  for (const item of preview.querySelectorAll<HTMLElement>('[data-line]')) {
+    if (item.getBoundingClientRect().top > y) break
+    line = Number(item.dataset.line) || line
+  }
+  return line
+}
+preview.addEventListener('dblclick', (e) => {
+  const target = e.target as HTMLElement
+  if (mode !== 'preview' || target.closest('a,button,input')) return
+  if (target instanceof HTMLImageElement) {
+    enlarge(target)
+    return
+  }
+  const item = target.closest<HTMLElement>('[data-line]')
+  if (!item) return
+  previewTarget = Number(item.dataset.line)
+  entryScroll = preview.scrollTop
+  window.getSelection()?.removeAllRanges()
+  changeMode('edit')
+})
 function reveal() {
   if (!current) return
   page.hidden = mode === 'preview'
@@ -223,11 +257,21 @@ function reveal() {
     preview.replaceChildren(node)
     const state = current.writer.view.state
     const line = state.doc.lineAt(state.selection.main.head).number
-    const h = headings(current.text).findLast((item) => item.line <= line)
-    const anchor = h ? node.querySelector('#' + CSS.escape(h.id)) : null
-    if (anchor) anchor.scrollIntoView({ block: 'start' })
-    else preview.scrollTop = 0
-    enhance(node, current.path).catch(error)
+    const anchor = Array.from(node.querySelectorAll<HTMLElement>('[data-line]')).findLast(
+      (item) => Number(item.dataset.line) <= line,
+    )
+    const align = () => {
+      if (anchor) anchor.scrollIntoView({ block: 'start' })
+      else preview.scrollTop = 0
+      entryScroll = preview.scrollTop
+    }
+    previewTarget = 0
+    align()
+    enhance(node, current.path)
+      .then(() => {
+        if (node.isConnected && !previewTarget && Math.abs(preview.scrollTop - entryScroll) < 4) align()
+      })
+      .catch(error)
   } else {
     preview.replaceChildren()
     current.writer.setSource(mode === 'source')
@@ -240,7 +284,7 @@ function goto(line: number) {
   if (mode === 'preview') {
     const h = headings(current.text).find((h) => h.line === line)
     if (h) {
-      preview.querySelector('#' + CSS.escape(h.id))?.scrollIntoView()
+      previewAnchor(preview.querySelector('#' + CSS.escape(h.id)))
       return
     }
     mode = 'edit'
@@ -249,8 +293,10 @@ function goto(line: number) {
   jump(line)
 }
 function changeMode(m: typeof mode) {
+  const target = mode === 'preview' && m !== 'preview' ? readingLine() : 0
   mode = m
   reveal()
+  if (target) jump(target)
 }
 function menuList(ids: string[]) {
   const shortcuts = keys()
@@ -471,6 +517,31 @@ async function run(id: string) {
     case 'detach':
       setRoot('')
       return
+    case 'versions':
+      if (mode === 'preview') changeMode('edit')
+      return showVersions(t)
+    case 'footnote': {
+      if (mode === 'preview') changeMode('edit')
+      const v = t.writer.view
+      const pos = v.state.selection.main.to
+      const end = v.state.doc.length
+      const used = new Set(Array.from(t.text.matchAll(/\[\^(\d+)\]/g), (m) => m[1]))
+      let id = 1
+      while (used.has(String(id))) id++
+      const ref = '[^' + id + ']'
+      const suffix = '\n\n' + ref + ': '
+      v.dispatch({
+        changes: [
+          { from: pos, insert: ref },
+          { from: end, insert: suffix },
+        ],
+        selection: { anchor: end + ref.length + suffix.length },
+        userEvent: 'input.footnote',
+        scrollIntoView: true,
+      })
+      v.focus()
+      return
+    }
     case 'save':
       return saveDoc(t)
     case 'saveAs':
@@ -610,7 +681,7 @@ document.addEventListener('click', (e) => {
     const url = link.getAttribute('href') || ''
     if (url.startsWith('#')) {
       const id = decodeURIComponent(url.slice(1))
-      if (mode === 'preview') preview.querySelector('#' + CSS.escape(id))?.scrollIntoView()
+      if (mode === 'preview') previewAnchor(preview.querySelector('#' + CSS.escape(id)))
       else {
         const h = headings(current.text).find((h) => h.id === id)
         if (h) jump(h.line)
@@ -636,7 +707,8 @@ document.addEventListener(
     const target = e.target as Element
     const cell = target.matches('.if-cell')
     if (e.key === 'Escape') {
-      if (cell || target.closest('.cm-search') || completionStatus(current.writer.view.state) === 'active') return
+      if (cell || target.closest('.cm-search') || completionStatus(current.writer.view.state) === 'active')
+        return
       if (!popup.hidden) hidePopup()
       else if (document.body.classList.contains('focus')) go('focus')
       else if (mode === 'preview') go('edit')

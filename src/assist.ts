@@ -80,14 +80,14 @@ export const writingHints = [
     { key: 'Escape', run: closeCompletion },
     { key: 'ArrowDown', run: moveCompletionSelection(true) },
     { key: 'ArrowUp', run: moveCompletionSelection(false) },
-    { key: 'Tab', run: acceptCompletion },
+    { key: 'Tab', run: (view) => !view.compositionStarted && acceptCompletion(view) },
     {
       key: 'Enter',
       run(view) {
         // Enter after a language should start writing code immediately.
         if (/^\s*(?:`{3,}|~{3,})/.test(view.state.doc.lineAt(view.state.selection.main.head).text))
           return false
-        return !view.composing && acceptCompletion(view)
+        return !view.compositionStarted && acceptCompletion(view)
       },
     },
   ]),

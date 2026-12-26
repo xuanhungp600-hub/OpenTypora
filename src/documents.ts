@@ -1,3 +1,4 @@
+import { retain } from './versions'
 import { Writer } from './editor'
 import { $, ask, error, toast } from './ui'
 import { desktop, filename, folder, invoke, readDoc, saveAs, nativeOnly, type Disk } from './bridge'
@@ -183,6 +184,7 @@ export async function saveDoc(t = current, as = false, auto = false): Promise<bo
       }
       doc = await invoke<Disk>('save_doc', { path, text, stamp: null, eol, bom, encoding })
     }
+    if (t.path && same(t.path, doc.path) && t.base !== text) void retain(doc.path, t.base)
     t.stamp = doc.stamp
     t.path = doc.path
     t.name = filename(doc.path)

@@ -92,6 +92,7 @@ export function reshape(grid: Grid, row: number, col: number, action: Operation)
   const { rows, align } = grid
   switch (action) {
     case 'add-row':
+      col = 0
       rows.splice(
         ++row,
         0,
@@ -190,7 +191,7 @@ export function insertTable(view: EditorView, rows: number, columns: number) {
 }
 
 export function tableEnter(view: EditorView): boolean {
-  if (!view.dom.classList.contains('if-live') || view.composing) return false
+  if (!view.dom.classList.contains('if-live') || view.compositionStarted) return false
   const { state } = view
   const { head, empty } = state.selection.main
   const line = state.doc.lineAt(head)
@@ -310,6 +311,8 @@ export function editCell(view: EditorView, from: number, initial: string, row: n
       textAlign: getComputedStyle(current).textAlign,
     })
     current.classList.add('if-chosen')
+    const address = current.closest('.if-grid')?.querySelector('.if-address')
+    if (address) address.textContent = row + 1 + ' 行 · ' + (col + 1) + ' 列'
     current.closest('.if-grid')?.classList.add('if-editing')
     current.closest('tr')?.classList.toggle('if-row-range', rowSelected)
   }

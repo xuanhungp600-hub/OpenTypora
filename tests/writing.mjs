@@ -6,7 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
 const resume = process.argv.includes('--resume')
-const out = 'output/playwright/writing-0.2' + (resume ? '-resume' : '')
+const out = 'output/playwright/writing-0.3' + (resume ? '-resume' : '')
 await mkdir(out, { recursive: true })
 const browser = await chromium.launch({ channel: 'msedge', headless: true })
 const page = await browser.newPage({ viewport: { width: 1200, height: 820 } })
@@ -78,7 +78,7 @@ try {
   await key('Control+/')
   await active.locator('.cm-lineNumbers').waitFor()
   const source = (await active.locator('.cm-content .cm-line').allTextContents()).join('\n')
-  assert.ok(source.includes('# 纸上花园\n\n第一段\n下一行\n\n<u>划线</u>正文'), source)
+  assert.ok(source.includes('# 纸上花园\n\n第一段  \n下一行\n\n<u>划线</u>正文'), source)
   if (!resume) {
     assert.match(source, /\|\s*序言\s*\|/)
     assert.match(source, /\|\s*正文\s*\|/)

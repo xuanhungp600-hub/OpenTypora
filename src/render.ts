@@ -285,11 +285,15 @@ md.core.ruler.push('metadata', (state) => {
 
 const rules = md.renderer.rules
 rules.softbreak = () => (prefs.exportBreaks ? '<br>\n' : '\n')
-rules.math_display = (ts, i) => math(ts[i].content, true) + '\n'
+rules.math_display = (ts, i) => mappedBlock(math(ts[i].content, true), ts[i]) + '\n'
 rules.math_inline = (ts, i) => math(ts[i].content, false)
 rules.frontmatter = (ts, i) => '<pre class="frontmatter">' + escape(ts[i].content) + '</pre>\n'
 rules.page_break = () => '<div class="page-break"></div>\n'
-rules.fence = (ts, i) => code(ts[i].content, ts[i].info.trim().split(/\s+/)[0])
+const mappedBlock = (html: string, token: Token) =>
+  token.map
+    ? html.replace(/^<(\w+)/, (_, tag) => '<' + tag + ' data-line="' + (token.map![0] + 1) + '"')
+    : html
+rules.fence = (ts, i) => mappedBlock(code(ts[i].content, ts[i].info.trim().split(/\s+/)[0]), ts[i])
 rules.code_block = (ts, i) => code(ts[i].content, '')
 rules.image = (ts, i) => {
   const t = ts[i]

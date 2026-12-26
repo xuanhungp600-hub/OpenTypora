@@ -38,7 +38,7 @@ function go(view: EditorView, anchor: number) {
 // Input handlers see committed text instead of keyboard layout dependent key codes.
 // Don't synthesize punctuation while the system IME owns the marked text.
 const pairs = new Map(
-  '() [] {} “” ‘’ 「」 『』 《》 （） 【】 〈〉 〔〕 ［］ ｛｝ "" \'\''
+  '() [] {} 〖〗 〘〙 〚〛 “” ‘’ 「」 『』 《》 （） 【】 〈〉 〔〕 ［］ ｛｝ "" \'\''
     .split(' ')
     .map((pair) => [pair[0], pair[1]] as const),
 )
@@ -153,6 +153,15 @@ function enter(view: EditorView) {
   const item = listPrefix.exec(line.text)
   const quote = quotePrefix.exec(line.text)
   if (empty && from === line.to) {
+    // At the end of an item keep the caret on the new line even when
+    // CodeMirror has not measured the previous edit yet.
+    if (item && item[0] !== line.text) {
+      const [, margin, marker, space] = item
+      const next = marker.replace(/^\d+/, (n) => String(Number(n) + 1))
+      const task = /\[[ xX]\]\s+$/.test(item[0]) ? '[ ] ' : ''
+      return change(view, from, to, '\n' + margin + next + space + task)
+    }
+    if (item && /^[ 	]+$/.test(item[1])) return indent(view, false)
     // A blank marker ends the innermost level.  Keep the outer quote intact.
     const list = ancestor(state, from, /^ListItem$/)
     const nested = list?.parent?.parent?.name === 'ListItem'
@@ -185,7 +194,8 @@ function softBreak(view: EditorView) {
   const quote = prefix.match(/^\s*(?:>[ \t]*)+/)?.[0] ?? ''
   const item = listPrefix.exec(prefix)
   const pad = item ? ' '.repeat(item[1].length + item[2].length + item[3].length - quote.length) : ''
-  return change(view, from, to, '\n' + quote + pad)
+  const spaces = prefix.trim() ? ' '.repeat(Math.max(0, 2 - (prefix.match(/ +$/)?.[0].length ?? 0))) : ''
+  return change(view, from, to, spaces + '\n' + quote + pad)
 }
 
 function gap(view: EditorView, forward: boolean, vertical = false) {
@@ -260,7 +270,7 @@ function erase(view: EditorView, forward: boolean) {
       return change(view, line.from, head, '', line.from, line.from, 'delete.backward')
     if (listPrefix.exec(before)?.[0] === before) {
       const keep = before.match(/^\s*(?:>[ \t]*)+/)?.[0] ?? ''
-      if (before.slice(keep.length).startsWith(' ')) return indentLess(view)
+      if (before.slice(keep.length).startsWith(' ')) return indent(view, false)
       const pos = line.from + keep.length
       return change(view, pos, head, '', pos, pos, 'delete.backward')
     }
@@ -294,7 +304,17 @@ export function indent(view: EditorView, more: boolean) {
     const at = start.from + quoted + (quoted && prefix[quoted] === ' ' ? 1 : 0)
     // Use the parent's Markdown content column (three spaces after "1. ").
     const previous = start.number > 1 ? listPrefix.exec(state.doc.line(start.number - 1).text) : null
-    const width = previous ? previous[2].length + previous[3].length : 2
+    let width = previous ? previous[2].length + previous[3].length : 2
+    if (!more) {
+      for (let n = start.number - 1; n > 0; n--) {
+        const parent = listPrefix.exec(state.doc.line(n).text)
+        if (!parent) break
+        if (parent[1].length < prefix.length && prefix.startsWith(parent[1])) {
+          width = prefix.length - parent[1].length
+          break
+        }
+      }
+    }
     const available = start.from + prefix.length - at
     if (!more && !available) return false
     const change = more
@@ -307,6 +327,15 @@ export function indent(view: EditorView, more: boolean) {
 }
 
 export const paragraphKeys: KeyBinding[] = [
+  {
+    key: 'End',
+    run: (view) => {
+      if (!inWriting(view)) return false
+      const { head, empty } = view.state.selection.main
+      const line = view.state.doc.lineAt(head)
+      return empty && !!listPrefix.exec(line.text) && (head === line.to || go(view, line.to))
+    },
+  },
   { key: 'Enter', run: enter },
   { key: 'Shift-Enter', run: softBreak },
   { key: 'Mod-Enter', run: exitFence },

@@ -161,7 +161,10 @@ export async function wordOutput(root: HTMLElement, title: string): Promise<Uint
     const result: ParagraphChild[] = []
     for (const n of nodes) {
       if (n.nodeType === Node.TEXT_NODE) {
-        const rows = plain(n.textContent || '').split('\n')
+        const content = plain(n.textContent || '')
+        const rows = (
+          !pre && n.previousSibling?.nodeName === 'BR' ? content.replace(/^\n/, '') : content
+        ).split('\n')
         rows.forEach((text, i) => {
           if (i) result.push(new TextRun(pre ? { break: 1 } : ' '))
           if (text) result.push(new TextRun({ ...style, text }))
@@ -296,14 +299,17 @@ export async function wordOutput(root: HTMLElement, title: string): Promise<Uint
       await flush()
       const tag = node.tagName
       if (/^H[1-6]$/.test(tag)) {
-        add(anchor(node, await inline(node.childNodes, {}, width)), { heading: levels[Number(tag[1]) - 1] })
+        add(anchor(node, await inline(node.childNodes, {}, width)), {
+          heading: levels[Number(tag[1]) - 1],
+          keepNext: true,
+        })
       } else if (tag === 'P' || tag === 'DT' || tag === 'DD') {
         add(
           await inline(node.childNodes, tag === 'DT' ? { bold: true } : {}, width),
           tag === 'DD' ? { indent: { left: indent + 380 } } : {},
         )
       } else if (tag === 'HR') {
-        add([], { thematicBreak: true })
+        add([], { thematicBreak: true, keepNext: true })
       } else if (node.classList.contains('page-break')) {
         add([new PageBreak()])
       } else if (node instanceof HTMLTableElement) {
