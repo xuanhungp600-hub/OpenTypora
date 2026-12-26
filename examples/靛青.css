@@ -1,0 +1,10 @@
+:root[data-theme="custom"] {
+  --accent: #4658a5;
+  --ink: #252a45;
+  --paper: #fcfbff;
+  --soft: #eeeefa;
+  --line: #dadaef;
+  --muted: #747998;
+  --rail: #f6f5fc;
+}
+.prose h2, .cm-editor .cm-line { font-variant-numeric: tabular-nums; }

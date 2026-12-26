@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>墨栖 · InkFold</title>
+    <link rel="icon" href="/src/inkfold.svg" />
+  </head>
+  <body>
+    <div id="app">
+      <header data-tauri-drag-region id="top">
+        <div id="brand" data-tauri-drag-region><img src="/src/inkfold.svg" alt="" />墨栖</div>
+        <nav id="menus"></nav>
+        <span id="title" data-tauri-drag-region></span>
+        <div id="frame"></div>
+      </header>
+      <div id="desk">
+        <aside id="side">
+          <div id="panels"></div>
+          <div id="sideBody"></div>
+          <div id="sideFoot"></div>
+          <div id="splitter"></div>
+        </aside>
+        <main>
+          <div id="tabRow">
+            <div id="sideToggle"></div>
+            <div id="tabs"></div>
+            <div id="newTab"></div>
+            <div data-tauri-drag-region id="gap"></div>
+            <div id="modes"></div>
+            <div id="actions"></div>
+          </div>
+          <div id="tools"></div>
+          <div id="pages"></div>
+          <div id="preview" hidden><article class="prose"></article></div>
+        </main>
+      </div>
+      <footer>
+        <div id="leftStatus"></div>
+        <div id="count"></div>
+        <div id="rightStatus"></div>
+      </footer>
+    </div>
+    <div id="popup" hidden></div>
+    <dialog id="modal"></dialog>
+    <div id="toast" role="status" hidden></div>
+    <button id="leave" hidden>退出专注</button>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

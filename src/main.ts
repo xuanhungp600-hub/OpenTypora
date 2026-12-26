@@ -1,0 +1,660 @@
+import './style.css'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
+import { listen } from '@tauri-apps/api/event'
+import {
+  desktop,
+  invoke,
+  saveAs,
+  open,
+  pick,
+  filename,
+  folder,
+  extensions,
+  readImage,
+  to64,
+  nativeOnly,
+} from './bridge'
+import {
+  $,
+  $$,
+  esc,
+  button,
+  icon,
+  error,
+  toast,
+  panel,
+  promptText,
+  dialog,
+  popup,
+  showPopup,
+  hidePopup,
+} from './ui'
+import { menus, names, prefs, keys, caption, keyName, apply, savePrefs, settings, runPlugin } from './config'
+import {
+  current,
+  tabs,
+  root,
+  create,
+  events,
+  select,
+  load,
+  reopen,
+  jump,
+  insert,
+  saveDoc,
+  saveAll,
+  reload,
+  closeTab,
+  dirty,
+  markDirty,
+  restore,
+  mayQuit,
+  showGuide,
+  setRoot,
+  checkExternal,
+  type Tab,
+} from './documents'
+import { refresh, outline, choose, mark, initSide } from './side'
+import { render, enhance, headings } from './render'
+
+const win = desktop ? getCurrentWindow() : null
+let mode: 'source' | 'preview' | 'edit' = 'edit',
+  busy = false,
+  closing = false
+let timer = 0,
+  words = '',
+  previewId = 0
+const bar = $('#tabs')
+const go = (name: string) => void run(name).catch(error)
+const formatCommands = [
+  'undo',
+  'redo',
+  '-',
+  'paragraph',
+  '-',
+  'bold',
+  'italic',
+  'strike',
+  'highlight',
+  'code',
+  '-',
+  'quote',
+  'ul',
+  'ol',
+  'task',
+  '-',
+  'link',
+  'image',
+  'table',
+  'fence',
+  'math',
+  'mermaid',
+]
+const tool = (id: string) =>
+  id === '-'
+    ? '<i class="separator"></i>'
+    : id === 'paragraph'
+      ? `<button id="para" data-menu="段落">段落 ${icon('down', 13)}</button>`
+      : button(id, caption(id))
+const page = $('#pages'),
+  preview = $('#preview')
+function chrome() {
+  $('#menus').innerHTML = Object.keys(menus)
+    .map((s) => `<button data-menu="${s}">${s}</button>`)
+    .join('')
+  $('#frame').innerHTML =
+    button('min', '最小化') + button('max', '最大化或还原') + button('quit', '关闭', 'close')
+  $('#sideToggle').innerHTML = button('sidebar', caption('sidebar'))
+  $('#newTab').innerHTML = button('new', caption('new'), 'plus')
+  $('#actions').innerHTML =
+    button('save', caption('save')) +
+    `<button title="导出" aria-label="导出" data-menu="导出">${icon('export')}</button>` +
+    button('focus', caption('focus'))
+  $('#tools').innerHTML = formatCommands.map(tool).join('')
+  $('#modes').innerHTML = ['edit', 'source', 'preview']
+    .map((id) =>
+      button(
+        id,
+        caption(id),
+        id,
+        ({ edit: '写作', source: '源码', preview: '预览' } as Record<string, string>)[id],
+        id === mode ? 'active' : '',
+      ),
+    )
+    .join('')
+  $('#tools').hidden = !prefs.toolbar || mode === 'preview'
+  refresh()
+}
+function tabBar() {
+  if (!current) return
+  bar.innerHTML = tabs
+    .map(
+      (t, i) =>
+        `<div class="tab ${current === t ? 'selected' : ''}" role="tab" aria-selected="${current === t}" tabindex="0" data-tab="${i}" title="${esc(t.path || t.name)}">${icon('open', 15)}<span>${esc(t.name)}</span><button class="tabClose ${dirty(t) ? 'unsaved' : ''}" aria-label="关闭 ${esc(t.name)}">${icon('close', 14)}</button></div>`,
+    )
+    .join('')
+  for (const b of $$('.tab', bar)) {
+    const t = tabs[Number(b.dataset.tab)]
+    b.onclick = (e) => {
+      if ((e.target as Element).closest('button')) closeTab(t).catch(error)
+      else select(t)
+    }
+    b.onauxclick = (e) => {
+      if (e.button === 1) closeTab(t).catch(error)
+    }
+    b.onkeydown = (e) => {
+      if (e.key === 'Enter') select(t)
+    }
+  }
+  $('.selected', bar)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  const title = (dirty(current) ? '● ' : '') + current.name
+  $('#title').textContent = title
+  document.title = title + ' — 墨栖 InkFold'
+  win?.setTitle(document.title).catch(error)
+  status()
+}
+bar.onwheel = (e) => {
+  if (e.deltaY) {
+    bar.scrollLeft += e.deltaY
+    e.preventDefault()
+  }
+}
+function status() {
+  if (!current) return
+  const t = current
+  $('#leftStatus').innerHTML = t.external
+    ? button('reload', '从磁盘重新读取', 'warn', '磁盘已变化', 'danger')
+    : button(
+        'save',
+        t.path || '保存到本地',
+        dirty(t) ? 'save' : 'check',
+        dirty(t) ? '未保存' : t.path ? '已保存' : t.isGuide ? '使用指南' : '本地草稿',
+      )
+  $('#rightStatus').innerHTML =
+    `<button data-cmd="goto" id="position"></button><button data-menu="编码">${esc(t.encoding) + (t.bom ? ' BOM' : '')}</button><button data-menu="换行">${esc(t.eol)}</button>${button('toolbar', '显示或隐藏格式栏', 'toolbar')}${button('settings', '偏好设置')}`
+  cursor()
+}
+function cursor() {
+  if (!current) return
+  const s = current.writer.view.state
+  const selection = s.selection.main
+  const line = s.doc.lineAt(selection.head)
+  $('#position').textContent = `行 ${line.number}，列 ${selection.head - line.from + 1}`
+  $('#count').textContent = (selection.empty ? '' : `已选 ${selection.to - selection.from} · `) + words
+  mark()
+}
+function updateStats() {
+  const text = current.text
+  const count =
+    text.match(
+      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{Script=Latin}\p{Script=Cyrillic}\p{N}_]+|[\p{L}]/gu,
+    )?.length ?? 0
+  words = `${count.toLocaleString()} 字 · ${Math.max(1, Math.ceil(count / 400))} 分钟阅读`
+  cursor()
+  outline()
+}
+function reveal() {
+  if (!current) return
+  page.hidden = mode === 'preview'
+  preview.hidden = !page.hidden
+  $('#tools').hidden = !prefs.toolbar || mode === 'preview'
+  for (const b of $$('#modes button')) b.classList.toggle('active', b.dataset.cmd === mode)
+  if (mode === 'preview') {
+    const node = document.createElement('article')
+    node.className = 'prose'
+    node.innerHTML = render(current.text)
+    preview.replaceChildren(node)
+    preview.scrollTop = 0
+    enhance(node, current.path).catch(error)
+  } else {
+    preview.replaceChildren()
+    current.writer.setSource(mode === 'source')
+    current.writer.view.requestMeasure()
+    current.writer.focus()
+  }
+}
+function goto(line: number) {
+  if (mode === 'preview') {
+    const h = headings(current.text).find((h) => h.line === line)
+    if (h) {
+      preview.querySelector('#' + CSS.escape(h.id))?.scrollIntoView()
+      return
+    }
+    mode = 'edit'
+    reveal()
+  }
+  jump(line)
+}
+function changeMode(m: typeof mode) {
+  mode = m
+  reveal()
+}
+function menuList(ids: string[]) {
+  const shortcuts = keys()
+  return ids
+    .map((id) => {
+      if (id === '-') return '<hr>'
+      const selected = mode === id || (id === 'sidebar' && prefs.side) || (id === 'toolbar' && prefs.toolbar)
+      return `<button data-cmd="${esc(id)}"><i>${icon(selected ? 'check' : id, 15)}</i><span>${esc(names[id] || id)}</span><kbd>${esc(shortcuts[id] || '')}</kbd></button>`
+    })
+    .join('')
+}
+function openMenu(anchor: HTMLElement) {
+  if (anchor.classList.contains('open')) {
+    hidePopup()
+    return
+  }
+  const menu = anchor.dataset.menu!
+  if (menu === '编码' || menu === '换行') {
+    const choices =
+      menu === '编码' ? ['UTF-8', 'UTF-8 BOM', 'GBK', 'UTF-16LE', 'UTF-16BE'] : ['LF', 'CRLF', 'CR']
+    showPopup(anchor, choices.map((k) => `<button data-cmd="${menu}.${k}">${k}</button>`).join(''))
+  } else showPopup(anchor, menuList(menu === '导出' ? ['pdf', 'html', 'docx', 'print'] : menus[menu]))
+}
+async function chooser(recent = false) {
+  const done = panel(
+    recent ? '最近打开' : '命令面板',
+    '<input id="query" type="search" placeholder="输入关键词…" autofocus><div id="commands"></div>',
+  )
+  const search = $<HTMLInputElement>('#query')
+  const list = $('#commands')
+  let index = 0
+  const filter = () => {
+    const values = recent ? prefs.recent.map((v, i) => ['recent.' + i, v]) : Object.entries(names)
+    list.innerHTML =
+      values
+        .filter(([k, v]) => (k + ' ' + v).toLowerCase().includes(search.value.trim().toLowerCase()))
+        .map(
+          ([k, v]) =>
+            `<button value="${esc(k)}" title="${esc(v)}"><span>${esc(v)}</span><kbd>${esc(keys()[k] || '')}</kbd></button>`,
+        )
+        .join('') || '<p class="empty">没有匹配项</p>'
+    index = 0
+    list.firstElementChild?.classList.add('active')
+  }
+  filter()
+  search.oninput = filter
+  search.onkeydown = (e) => {
+    if (e.isComposing) return
+    const rows = $$('button', list)
+    if (!rows.length) return
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      rows[index].click()
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      rows[index].classList.remove('active')
+      index = (index + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length
+      rows[index].classList.add('active')
+      rows[index].scrollIntoView({ block: 'nearest' })
+    }
+  }
+  const action = await done
+  if (action) go(action)
+}
+async function exportFile(kind: 'pdf' | 'docx' | 'html' | 'print') {
+  if (busy) return
+  busy = true
+  const { text, path, name } = current
+  try {
+    const title = name.replace(/\.[^.]+$/, '')
+    if (kind === 'print') {
+      await (await import('./export')).printPdf(text, path, title)
+      return
+    }
+    nativeOnly()
+    const dest = await saveAs('导出 ' + kind.toUpperCase(), (path ? folder(path) : '') + title + '.' + kind, [
+      kind,
+    ])
+    if (!dest) return
+    toast('正在导出 ' + kind.toUpperCase() + '…')
+    const engine = await import('./export')
+    if (kind === 'pdf') {
+      const release = await engine.preparePrint(text, path, title)
+      try {
+        await invoke('print_pdf', { path: dest })
+      } finally {
+        release()
+      }
+    } else {
+      const output = await engine.makeExport(kind, text, path, title)
+      await invoke('write_export', { path: dest, data: to64(output) })
+    }
+    toast('已导出到 ' + dest)
+  } finally {
+    busy = false
+  }
+}
+async function addImage(name: string, data: string) {
+  const t = current
+  if (!t.path) {
+    toast('请先选择 Markdown 保存位置，图片会复制到同目录的 assets 文件夹。')
+    if (!(await saveDoc(t))) return
+  }
+  const src = await invoke<string>('import_image', { path: t.path, name, data })
+  insert('![' + name.replace(/[\[\]\\]/g, '').replace(/\.[^.]+$/, '') + '](' + encodeURI(src) + ')', t)
+}
+async function addPath(path: string) {
+  const url = await readImage(path, null)
+  await addImage(filename(path), url.slice(url.indexOf(',') + 1))
+}
+async function paths(items: string[]) {
+  for (const path of items) {
+    try {
+      const ext = filename(path).split('.').pop()?.toLowerCase() || ''
+      if (extensions.includes(ext)) await load(path)
+      else if (/^(png|jpe?g|webp|bmp|gif|avif)$/i.test(ext)) {
+        if (!current) create()
+        if (mode === 'preview') changeMode('edit')
+        await addPath(path)
+      } else {
+        await invoke('list_dir', { path })
+        setRoot(path)
+        choose('files')
+      }
+    } catch (e) {
+      error(e)
+    }
+  }
+}
+async function quit() {
+  if (closing || !win || dialog.open) return
+  if (busy) {
+    toast('请等待导出完成')
+    return
+  }
+  closing = true
+  try {
+    if (await mayQuit()) await win.destroy()
+  } finally {
+    closing = false
+  }
+}
+async function run(id: string) {
+  hidePopup()
+  if (id === 'quit') return quit()
+  if (id === 'min') return win?.minimize()
+  if (id === 'max') return win?.toggleMaximize()
+  if (!current) return
+  const t = current
+  if (id.startsWith('recent.')) return load(prefs.recent[Number(id.split('.')[1])])
+  if (id.startsWith('编码.')) {
+    t.encoding = id.split('.')[1].split(' ')[0]
+    t.bom = id.endsWith('BOM') || t.encoding.startsWith('UTF-16')
+    markDirty(t)
+    return
+  }
+  if (id.startsWith('换行.')) {
+    t.eol = id.split('.')[1]
+    markDirty(t)
+    return
+  }
+  switch (id) {
+    case 'new':
+      if (mode === 'preview') mode = 'edit'
+      create()
+      return
+    case 'open': {
+      nativeOnly()
+      const files = await open({ multiple: true, filters: [{ name: 'Markdown 和文本', extensions }] })
+      if (files) await paths(files)
+      return
+    }
+    case 'folder': {
+      nativeOnly()
+      const path = await open({ directory: true })
+      if (path) {
+        setRoot(path)
+        choose('files')
+      }
+      return
+    }
+    case 'detach':
+      setRoot('')
+      return
+    case 'save':
+      return saveDoc(t)
+    case 'saveAs':
+      return saveDoc(t, true)
+    case 'saveAll':
+      return saveAll()
+    case 'reload':
+      return reload()
+    case 'refresh':
+      refresh()
+      return
+    case 'closeTab':
+      return closeTab()
+    case 'reopen':
+      return reopen()
+    case 'nextTab':
+    case 'prevTab':
+      select(tabs[(tabs.indexOf(t) + (id === 'nextTab' ? 1 : -1) + tabs.length) % tabs.length])
+      return
+    case 'pdf':
+    case 'html':
+    case 'docx':
+    case 'print':
+      return exportFile(id)
+    case 'recent':
+    case 'command':
+      return chooser(id === 'recent')
+    case 'settings':
+    case 'theme':
+    case 'keys':
+    case 'plugins':
+      return settings(id, chrome)
+    case 'sidebar':
+    case 'toolbar': {
+      const k = id === 'sidebar' ? 'side' : 'toolbar'
+      prefs[k] = !prefs[k]
+      apply()
+      chrome()
+      return
+    }
+    case 'night':
+      prefs.theme = prefs.theme === 'night' ? 'light' : 'night'
+      apply()
+      chrome()
+      return
+    case 'files':
+    case 'outline':
+    case 'search':
+    case 'workspace':
+      choose(id === 'workspace' ? 'search' : id)
+      return
+    case 'zoomIn':
+    case 'zoomOut':
+    case 'reset':
+      prefs.size = id === 'reset' ? 17 : Math.min(30, Math.max(12, prefs.size + (id === 'zoomIn' ? 1 : -1)))
+      apply()
+      return
+    case 'focus':
+      $('#leave').hidden = !document.body.classList.toggle('focus')
+      if (mode !== 'preview') t.writer.focus()
+      return
+    case 'full':
+      if (win) await win.setFullscreen(!(await win.isFullscreen()))
+      return
+    case 'help':
+      showGuide()
+      return
+    case 'about':
+      return panel(
+        '关于墨栖',
+        '<h2>InkFold 0.1.0</h2><p>一款本地优先的 Markdown 编辑器。</p><p>Rust · Tauri · CodeMirror · MIT 许可证</p><p>© 2026 InkFold contributors</p>',
+        [['', '关闭']],
+      )
+    case 'edit':
+      return changeMode('edit')
+    case 'source':
+    case 'preview':
+      return changeMode(mode === id ? 'edit' : id)
+    case 'goto': {
+      const n = Number(await promptText('跳转到行', '', '输入行号'))
+      if (Number.isSafeInteger(n) && n > 0) goto(n)
+      return
+    }
+  }
+  if (mode === 'preview') changeMode('edit')
+  const view = t.writer.view
+  const { from, to } = view.state.selection.main
+  const selection = view.state.sliceDoc(from, to)
+  if (id === 'link') {
+    const url = await promptText(
+      '插入链接',
+      /^https?:\/\//.test(selection) ? selection : '',
+      '网址、相对路径或 #标题',
+    )
+    if (url)
+      insert(
+        '[' +
+          (selection || url).replace(/([\[\]])/g, '\\$1') +
+          '](' +
+          url.replace(/ /g, '%20').replace(/\)/g, '%29') +
+          ')',
+        t,
+      )
+  } else if (id === 'image') {
+    nativeOnly()
+    const file = await pick('插入图片', ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'avif'])
+    if (file) await addPath(file)
+  } else if (id === 'toc') insert('\n\n[TOC]\n\n')
+  else if (id.startsWith('plugin.')) {
+    const before = t.text
+    const output = await runPlugin(Number(id.slice(7)), before, selection)
+    if (t.text !== before || !tabs.includes(t)) throw Error('文档已有变更，已取消插件替换。')
+    view.dispatch({
+      changes: { from: selection ? from : 0, to: selection ? to : before.length, insert: output },
+      userEvent: 'input',
+    })
+    t.writer.focus()
+  } else t.writer.command(id)
+}
+document.addEventListener('click', (e) => {
+  const target = e.target as HTMLElement
+  const menu = target.closest<HTMLElement>('[data-menu]')
+  const cmd = target.closest<HTMLElement>('[data-cmd]')
+  const link = target.closest('a')
+  if (menu) openMenu(menu)
+  else if (cmd) go(cmd.dataset.cmd!)
+  else if (link) {
+    e.preventDefault()
+    if (mode !== 'preview' && !e.ctrlKey) return
+    const url = link.getAttribute('href') || ''
+    if (url.startsWith('#')) {
+      const id = decodeURIComponent(url.slice(1))
+      if (mode === 'preview') preview.querySelector('#' + CSS.escape(id))?.scrollIntoView()
+      else {
+        const h = headings(current.text).find((h) => h.id === id)
+        if (h) jump(h.line)
+      }
+    } else if (/^https?:|^mailto:/i.test(url)) invoke('open_link', { url }).catch(error)
+    else if (current.path && !/^[a-z]+:|^[\\/]/i.test(url)) {
+      const [ref, anchor] = url.split('#')
+      const path = folder(current.path) + decodeURIComponent(ref)
+      if (extensions.includes(path.split('.').pop()?.toLowerCase() || ''))
+        load(path)
+          .then((t) => {
+            const h = headings(t.text).find((h) => h.id === decodeURIComponent(anchor || ''))
+            if (h) goto(h.line)
+          })
+          .catch(error)
+    }
+  }
+})
+document.addEventListener(
+  'keydown',
+  (e) => {
+    if (e.isComposing || dialog.open || e.metaKey || !current) return
+    if (e.key === 'Escape') {
+      if (!popup.hidden) hidePopup()
+      else if (document.body.classList.contains('focus')) go('focus')
+      else if (mode === 'preview') go('edit')
+      else if (win)
+        win.isFullscreen().then((full) => {
+          if (full) go('full')
+        })
+      return
+    }
+    const key = keyName(e)
+    if (!key) return
+    let command = Object.entries(keys()).find(([_, binding]) => binding === key)?.[0]
+    if (key === 'Ctrl+Shift+Z' && !command) command = 'redo'
+    if (
+      (e.target as Element).matches('input,textarea,select') &&
+      (!command || ['undo', 'redo', 'selectAll'].includes(command))
+    )
+      return
+    if (command) {
+      e.preventDefault()
+      e.stopPropagation()
+      if ((e.target as Element).matches('.if-cell')) (e.target as HTMLElement).blur()
+      go(command)
+    } else if (['Ctrl+R', 'F5', 'Ctrl+Shift+R'].includes(key)) e.preventDefault()
+  },
+  true,
+)
+document.addEventListener(
+  'paste',
+  (e) => {
+    if (dialog.open || mode === 'preview' || !(e.target as Element).closest('.cm-content')) return
+    const image = Array.from(e.clipboardData?.files || []).find((f) => f.type.startsWith('image/'))
+    if (image) {
+      e.preventDefault()
+      e.stopPropagation()
+      image
+        .arrayBuffer()
+        .then((b) => addImage(image.name, to64(new Uint8Array(b))))
+        .catch(error)
+    }
+  },
+  true,
+)
+$('#leave').onclick = () => go('focus')
+Object.assign(events, {
+  change: () => {
+    window.clearTimeout(timer)
+    timer = window.setTimeout(updateStats, 200)
+  },
+  cursor,
+  dirty: tabBar,
+  folder: () => {
+    if (prefs.panel !== 'outline') refresh()
+  },
+  activate: () => {
+    reveal()
+    tabBar()
+    updateStats()
+    if (!$('#panels').childElementCount) refresh()
+  },
+})
+async function start() {
+  apply()
+  initSide(goto)
+  chrome()
+  if (win) {
+    await win.onCloseRequested((e) => {
+      e.preventDefault()
+      quit().catch(error)
+    })
+    await listen<string[]>('open-paths', (e) => void paths(e.payload))
+    await getCurrentWebview().onDragDropEvent((e) => {
+      if (e.payload.type === 'drop') void paths(e.payload.paths)
+      document.body.classList.toggle('drop', e.payload.type === 'over' || e.payload.type === 'enter')
+    })
+  }
+  await restore()
+  if (desktop) await paths(await invoke<string[]>('startup_paths'))
+  if (!tabs.length) create()
+  refresh()
+  window.addEventListener('focus', () => {
+    if (!dialog.open) void checkExternal()
+  })
+}
+start().catch((e) => {
+  error(e)
+  if (!current) create()
+})

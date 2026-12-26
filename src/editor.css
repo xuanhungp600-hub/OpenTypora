@@ -1,0 +1,330 @@
+/* The live page and source editor share one document and native selection. */
+.ink-writer.cm-editor {
+  color: var(--ink);
+  height: 100%;
+  min-width: 0;
+  background: var(--paper);
+  outline: none;
+}
+.ink-writer.cm-focused {
+  outline: none;
+}
+.ink-writer .cm-scroller {
+  font: var(--size, 17px)/1.82 var(--font, sans-serif);
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.ink-writer .cm-content {
+  caret-color: var(--accent);
+  padding: clamp(28px, 5.7vh, 72px) 0 37vh;
+}
+.ink-writer .cm-content ::selection,
+.ink-writer .cm-content::selection {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.ink-writer .cm-placeholder {
+  color: var(--muted);
+  opacity: 0.66;
+}
+.ink-writer .cm-line {
+  padding: 0;
+}
+.ink-writer.if-live .cm-content {
+  max-width: min(var(--measure, 760px), 100% - clamp(36px, 11%, 136px));
+  width: 100%;
+  margin: 0 auto;
+}
+.ink-writer .cm-line:is(.if-h1, .if-h2, .if-h3, .if-h4, .if-h5, .if-h6) {
+  line-height: 1.44;
+  font-weight: 680;
+  letter-spacing: -0.023em;
+  padding-top: 0.33em;
+}
+.ink-writer .cm-line:first-child {
+  padding-top: 0;
+}
+.ink-writer .if-h1 {
+  font-size: 2em;
+}
+.ink-writer .if-h2 {
+  font-size: 1.54em;
+}
+.ink-writer .if-h3 {
+  font-size: 1.28em;
+}
+.ink-writer .if-h4 {
+  font-size: 1.12em;
+}
+.ink-writer .if-h5 {
+  font-size: 1em;
+}
+.ink-writer .if-h6 {
+  font-size: 0.92em;
+  color: var(--muted);
+}
+.ink-writer .cm-line.if-quote {
+  color: color-mix(in srgb, var(--ink) 72%, var(--muted));
+  border-inline-start: 3px solid var(--accent);
+  padding-inline-start: 1.15em;
+}
+.ink-writer .cm-line.if-item {
+  padding-inline-start: 1.8em;
+  text-indent: -1.36em;
+}
+.ink-writer .if-bullet {
+  font-size: 0;
+}
+.ink-writer .if-bullet::before {
+  content: '•';
+  color: var(--accent);
+  font-size: var(--size, 17px);
+  display: inline-block;
+  text-indent: 0;
+  width: 1.04em;
+  text-align: center;
+}
+.ink-writer .if-task {
+  accent-color: var(--accent);
+  width: 0.97em;
+  height: 0.97em;
+  margin: 0 0.13em 0 0;
+  font-size: inherit;
+  vertical-align: -0.08em;
+  cursor: pointer;
+}
+.ink-writer .if-done {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.ink-writer .if-number {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.ink-writer .if-strong {
+  font-weight: 700;
+}
+.ink-writer .if-em {
+  font-style: italic;
+}
+.ink-writer .if-strike {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.ink-writer .if-mark {
+  background: #e9bb415c;
+  border-radius: 0.12em;
+}
+.ink-writer .if-sup,
+.ink-writer .if-sub {
+  font-size: 0.78em;
+  line-height: 0;
+}
+.ink-writer .if-sup {
+  vertical-align: super;
+}
+.ink-writer .if-sub {
+  vertical-align: sub;
+}
+.ink-writer .if-syntax {
+  color: var(--muted);
+  opacity: 0.7;
+  font-weight: normal;
+}
+.ink-writer .if-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.21em;
+}
+.ink-writer .if-code {
+  color: var(--accent);
+  background: var(--soft);
+  border-radius: 0.3em;
+  font: 0.9em/1.5 var(--mono);
+  padding: 0.13em 0.31em;
+}
+.ink-writer .cm-line.if-raw {
+  font: 0.89em/1.72 var(--mono);
+  background: var(--soft);
+  padding: 0 1.15em;
+}
+.ink-writer .cm-line.if-fence {
+  color: var(--muted);
+}
+.ink-writer .cm-line.if-fence:first-child,
+.ink-writer :not(.if-raw) + .cm-line.if-fence {
+  border-radius: 0.54em 0.54em 0 0;
+  padding-top: 0.5em;
+}
+.ink-writer .cm-line.if-fence:not(:has(+ .if-raw)) {
+  border-radius: 0 0 0.54em 0.54em;
+  padding-bottom: 0.5em;
+}
+.ink-writer .if-block,
+.ink-writer .if-inline {
+  cursor: text;
+}
+.ink-writer .if-inline {
+  font: inherit;
+}
+.ink-writer .if-block {
+  display: flow-root;
+}
+.ink-writer .if-block :is(img, figure, .math-display, hr) {
+  cursor: pointer;
+}
+.ink-writer .if-block > p:has(> img:only-child) {
+  text-align: center;
+}
+.ink-writer .if-block > hr {
+  margin-block: 0.95em;
+}
+.ink-writer .if-grid {
+  position: relative;
+  display: flow-root;
+}
+.ink-writer .if-grid table {
+  margin: 0;
+  table-layout: fixed;
+}
+.ink-writer .if-grid :is(td, th) {
+  cursor: text;
+}
+.ink-writer .if-grid :is(td, th):hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.ink-writer .if-grid-tools {
+  position: absolute;
+  display: flex;
+  top: -29px;
+  right: 0;
+  padding: 2px;
+  gap: 1px;
+  line-height: 1;
+  border: 1px solid var(--line);
+  border-radius: 6px 6px 0 0;
+  background: var(--paper);
+  box-shadow: 0 3px 10px #0001;
+  visibility: hidden;
+}
+.ink-writer .if-grid:hover .if-grid-tools,
+.ink-writer:has(.if-cell) .if-grid:has(.if-chosen) .if-grid-tools {
+  visibility: visible;
+}
+.ink-writer .if-grid-tools button {
+  font:
+    12px/23px 'Segoe UI',
+    'Microsoft YaHei',
+    sans-serif;
+  color: var(--ink);
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  padding: 0 7px;
+  cursor: pointer;
+}
+.ink-writer .if-grid-tools button:hover {
+  background: var(--soft);
+  color: var(--accent);
+}
+.ink-writer .if-grid-tools button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.ink-writer input.if-cell {
+  font: calc(var(--size, 17px) * 0.95)/1.82 var(--font, sans-serif);
+  color: var(--ink);
+  border: 1.5px solid var(--accent);
+  border-radius: 2px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 12%, transparent);
+  background: var(--paper);
+  outline: 0;
+  padding: 0 0.82em;
+  position: fixed;
+  z-index: 4;
+  box-sizing: border-box;
+}
+.ink-writer.if-source .cm-scroller {
+  font: calc(var(--size, 17px) * 0.91)/1.69 var(--mono);
+}
+.ink-writer.if-source .cm-content {
+  padding: 24px 20px 37vh;
+}
+.ink-writer.if-source .cm-gutters {
+  background: var(--paper);
+  color: var(--muted);
+  border-inline-end: 1px solid var(--line);
+  font-size: 0.9em;
+}
+.ink-writer.if-source :is(.cm-activeLine, .cm-activeLineGutter) {
+  background: var(--soft);
+}
+.ink-writer.if-source .cm-matchingBracket {
+  color: var(--accent);
+  background: var(--soft);
+}
+.ink-writer .cm-panels {
+  color: var(--ink);
+  background: var(--paper);
+  border-color: var(--line);
+  font:
+    12px/1.5 'Segoe UI',
+    'Microsoft YaHei',
+    sans-serif;
+}
+.ink-writer .cm-panels .cm-panel {
+  padding: 8px 34px 8px 14px;
+  line-height: 2.35;
+}
+.ink-writer .cm-panels .cm-button {
+  background: var(--soft);
+  color: var(--ink);
+  border: 1px solid transparent;
+  border-radius: 5px;
+  height: 26px;
+  font-size: inherit;
+  padding: 0 10px;
+  cursor: pointer;
+  text-transform: none;
+}
+.ink-writer .cm-panels .cm-button:hover {
+  color: var(--accent);
+  border-color: var(--line);
+}
+.ink-writer .cm-panels .cm-textfield {
+  height: 26px;
+  width: clamp(150px, 27%, 330px);
+  font: inherit;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 0 7px;
+}
+.ink-writer .cm-panels .cm-textfield:focus {
+  border-color: var(--accent);
+  outline: 0;
+}
+.ink-writer .cm-panels .cm-search label {
+  font-size: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ink-writer .cm-panels .cm-search [type='checkbox'] {
+  accent-color: var(--accent);
+  margin: 0 0 0 5px;
+}
+.ink-writer .cm-panels .cm-search [name='close'] {
+  top: 6px;
+  right: 10px;
+  font-size: 20px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.ink-writer .cm-searchMatch {
+  background: #ecc3466b;
+}
+.ink-writer .cm-searchMatch-selected {
+  background: #ef914f9c;
+}
