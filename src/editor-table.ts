@@ -1,4 +1,6 @@
 import { syntaxTree } from '@codemirror/language'
+import { records, spreadsheetText } from './tabular'
+import { toast } from './ui'
 import type { EditorView } from '@codemirror/view'
 import './table.css'
 
@@ -26,6 +28,14 @@ export function spans(line: string): Span[] {
   return cells
 }
 
+// A sparse table with a single long row can have a small source but an
+// enormous padded rectangle. Bound the grid before constructing any cells.
+export function fitsTable(source: string): boolean {
+  const lines = source.split('\n')
+  if (lines.length < 2 || lines.length - 1 > 18000) return false
+  const width = Math.floor(18000 / (lines.length - 1))
+  return lines.every((line) => line.length <= width || spans(line).length <= width)
+}
 export function parseTable(source: string): Grid {
   const lines = source.split('\n')
   const rows = lines.map((line) => spans(line).map((cell) => line.slice(cell.start, cell.end).trim()))
@@ -44,6 +54,25 @@ export function formatTable({ rows, align }: Grid): string {
   return [rows[0], align, ...rows.slice(1)]
     .map((row) => '| ' + row.map(protectPipes).join(' | ') + ' |')
     .join('\n')
+}
+
+export function tableFromSelection(text: string, rectangular = false) {
+  const rows = text.includes('\t')
+    ? records(text, '\t', 200000)
+    : text
+        .replace(/\n$/, '')
+        .split('\n', 200001)
+        .map((line) => [line])
+  if (rows.length > 200000) throw Error('表格过大，请分批处理。')
+  const width = rows.reduce((max, row) => Math.max(max, row.length), 1)
+  if (
+    !rows.length ||
+    (rectangular && (rows.length < 2 || width < 2 || rows.some((row) => row.length !== width)))
+  )
+    return ''
+  if (rows.length === 1) rows.push([])
+  for (const row of rows) while (row.length < width) row.push('')
+  return formatTable({ rows, align: Array<string>(width).fill('---') })
 }
 
 export function changeCell(source: string, row: number, col: number, text: string): string {
@@ -225,11 +254,8 @@ const inlinePairs: Record<string, [string, string]> = {
 }
 
 function pasteGrid(grid: Grid, row: number, col: number, text: string) {
-  const pasted = text
-    .replace(/\r\n?/g, '\n')
-    .replace(/\n$/, '')
-    .split('\n')
-    .map((line) => line.split('\t'))
+  if (text.length >= 120000) return null
+  const pasted = records(text, '\t', 18000)
   const width = pasted.reduce((w, line) => Math.max(w, col + line.length), grid.align.length)
   // Large paste operations must remain bounded even for sparse tab-separated input.
   if (width * Math.max(row + pasted.length, grid.rows.length) > 18000) return null
@@ -248,10 +274,13 @@ export function editCell(view: EditorView, from: number, initial: string, row: n
   const locate = () => host.querySelector<HTMLElement>(selector)
   const cell = locate()
   if (!cell || view.state.sliceDoc(from, from + initial.length) !== initial) return
+  if (view.state.readOnly) return
   host.querySelector<HTMLInputElement>('input.if-cell')?.blur()
   host.querySelector('.if-chosen')?.classList.remove('if-chosen')
   const field = document.createElement('input')
   field.className = 'if-cell'
+  field.dataset.from = String(from)
+  field.dataset.pos = row + '-' + col
   field.setAttribute('aria-label', `表格第 ${row + 1} 行第 ${col + 1} 列`)
   field.autocomplete = 'off'
   field.value = parseTable(initial).rows[row][col].replace(/\\\|/g, '|')
@@ -354,6 +383,7 @@ export function editCell(view: EditorView, from: number, initial: string, row: n
   }
   const apply = (action: Operation) => {
     const next = reshape(parseTable(source), row, col, action)
+    if (next.source.length >= 120000 || !fitsTable(next.source)) return toast('表格过大，请在源码视图调整。')
     commit(next.source, 'input.table')
     move(next.row, next.col)
   }
@@ -382,7 +412,13 @@ export function editCell(view: EditorView, from: number, initial: string, row: n
     if (!text || composing || !valid() || !/[\t\n\r]/.test(text)) return
     e.preventDefault()
     const left = rowSelected ? 0 : col
-    const next = pasteGrid(parseTable(source), row, left, text)
+    let next: string | null
+    try {
+      next = pasteGrid(parseTable(source), row, left, text)
+    } catch (error) {
+      toast(error, true)
+      return
+    }
     if (!next || next.length >= 120000) {
       field.setCustomValidity('内容过大，请分批粘贴。')
       field.reportValidity()
@@ -396,7 +432,7 @@ export function editCell(view: EditorView, from: number, initial: string, row: n
     if (!rowSelected || !e.clipboardData || !valid()) return
     e.preventDefault()
     const grid = parseTable(source)
-    e.clipboardData.setData('text/plain', grid.rows[row].map((x) => x.replace(/\\\|/g, '|')).join('\t'))
+    e.clipboardData.setData('text/plain', spreadsheetText([grid.rows[row]]))
     if (e.type === 'cut') {
       grid.rows[row].fill('')
       commit(formatTable(grid), 'delete.cut')
@@ -431,6 +467,11 @@ export function editCell(view: EditorView, from: number, initial: string, row: n
       'Ctrl+Enter': 'add-row',
       'Ctrl+NumpadEnter': 'add-row',
       'Ctrl+Shift+Backspace': 'drop-row',
+      'Ctrl+Alt+Shift+KeyL': 'drop-row',
+      'Alt+ArrowUp': 'move-up',
+      'Alt+ArrowDown': 'move-down',
+      'Alt+ArrowLeft': 'move-left',
+      'Alt+ArrowRight': 'move-right',
       'Ctrl+Shift+ArrowUp': 'move-up',
       'Ctrl+Shift+ArrowDown': 'move-down',
       'Ctrl+Shift+ArrowLeft': 'move-left',
@@ -499,7 +540,9 @@ export function editCell(view: EditorView, from: number, initial: string, row: n
         exit()
         return
       }
-      commit(reshape(grid, row, col, 'add-row').source, 'input.table')
+      const next = reshape(grid, row, col, 'add-row').source
+      if (next.length >= 120000 || !fitsTable(next)) return toast('表格过大，请在源码视图调整。')
+      commit(next, 'input.table')
     }
     move(Math.floor(index / width), index % width)
   }

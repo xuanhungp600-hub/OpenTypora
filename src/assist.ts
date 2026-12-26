@@ -11,7 +11,7 @@ import { EditorView, keymap } from '@codemirror/view'
 import { prefs } from './config'
 import { headings } from './render'
 import emoji from 'markdown-it-emoji/lib/data/full.mjs'
-import { languages } from '@codemirror/language-data'
+import { languageChoices } from './code-languages'
 
 const symbols: Completion[] = Object.entries(emoji).map(([name, value]) => ({
   label: name,
@@ -19,34 +19,19 @@ const symbols: Completion[] = Object.entries(emoji).map(([name, value]) => ({
   apply: name + ':',
   type: 'text',
 }))
-const fences: Completion[] = [
-  ...new Set([
-    'mermaid',
-    'rust',
-    'python',
-    'javascript',
-    'typescript',
-    'json',
-    'bash',
-    'html',
-    'css',
-    'java',
-    'cpp',
-    'sql',
-    'go',
-    'yaml',
-    'powershell',
-    'csharp',
-    'markdown',
-    ...languages.map((l) => l.alias[0] || l.name.toLowerCase()).filter((name) => /^[\w#+-]+$/.test(name)),
-  ]),
-].map((label) => ({ label, type: 'type' }))
+const fences: Completion[] = languageChoices.map((label) => ({ label, type: 'type' }))
 function hints(ctx: CompletionContext) {
-  if (!prefs.suggestions || ctx.view?.composing || !ctx.state.selection.main.empty) return null
-  const lang = ctx.matchBefore(/^(?:`{3,}|~{3,})[\w#+-]+$/)
+  if (
+    !ctx.view?.dom.classList.contains('if-live') ||
+    !prefs.suggestions ||
+    ctx.view?.composing ||
+    !ctx.state.selection.main.empty
+  )
+    return null
+  const lang = ctx.matchBefore(/^(?:`{3,}|~{3,})[\w#+./-]+$/)
   if (lang) {
     const prefix = lang.text.match(/^(?:`+|~+)/)![0]
-    return { from: lang.from + prefix.length, options: fences, validFor: /^[\w#+-]*$/ }
+    return { from: lang.from + prefix.length, options: fences, validFor: /^[\w#+./-]*$/ }
   }
   const match = ctx.matchBefore(/(?:^|[^\w:]):[a-zA-Z0-9_+-]{2,}$/)
   const link = ctx.matchBefore(/\]\(#[^\s)]*$/)

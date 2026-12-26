@@ -1,8 +1,18 @@
 import { retain } from './versions'
 import { Writer } from './editor'
 import { $, ask, error, toast } from './ui'
-import { desktop, filename, folder, invoke, readDoc, saveAs, nativeOnly, type Disk } from './bridge'
-import { prefs, savePrefs } from './config'
+import {
+  desktop,
+  extensions,
+  filename,
+  folder,
+  invoke,
+  readDoc,
+  saveAs,
+  nativeOnly,
+  type Disk,
+} from './bridge'
+import { newExtension, prefs, savePrefs, watchSharedPrefs } from './config'
 import guide from './welcome.md?raw'
 
 type Meta = {
@@ -24,6 +34,8 @@ export type Tab = Meta & {
   isGuide: boolean
   saving?: Promise<boolean>
   external: boolean
+  locked: boolean
+  moving?: boolean
 }
 export const tabs: Tab[] = []
 export let current: Tab
@@ -31,6 +43,16 @@ let untitled = 0,
   snapshotTimer = 0,
   ready = false
 let recentClosed: string[] = []
+export function forgetClosed(path?: string) {
+  recentClosed = path ? recentClosed.filter((p) => !same(p, path)) : []
+}
+// Another open window must not put back records that were just cleared.
+watchSharedPrefs(() => {
+  if (!prefs.recordRecent || !prefs.recent.length) forgetClosed()
+  else recentClosed = recentClosed.filter((path) => prefs.recent.some((p) => same(p, path)))
+  if (prefs.panel === 'files' || (!root && prefs.panel === 'articles')) events.folder()
+  window.dispatchEvent(new Event('inkfold-recent-change'))
+})
 export let root = ''
 export const events = {
   change: () => {},
@@ -49,11 +71,19 @@ export function markDirty(t: Tab) {
 const same = (a: string | null, b: string) =>
   a?.toLowerCase().replaceAll('/', '\\') === b.toLowerCase().replaceAll('/', '\\')
 export function remember(path: string) {
+  if (!prefs.recordRecent) return
   prefs.recent = [path, ...prefs.recent.filter((p) => !same(p, path))].slice(0, 16)
   savePrefs()
 }
 export function setRoot(path: string) {
   root = path
+  if (path && prefs.recordRecent) {
+    prefs.recentDirs = [
+      path,
+      ...prefs.recentDirs.filter((p) => !same(p.replace(/[\\/]+$/, ''), path.replace(/[\\/]+$/, ''))),
+    ].slice(0, 16)
+    savePrefs()
+  }
   events.folder()
   schedule()
 }
@@ -62,19 +92,26 @@ export function create(doc?: Partial<Disk>, isGuide = false, activate = true, na
   host.hidden = true
   $('#pages').append(host)
   const t: Tab = {
-    name: name || (doc?.path ? filename(doc.path) : isGuide ? '使用指南.md' : `未命名 ${++untitled}.md`),
+    name:
+      name ||
+      (doc?.path
+        ? filename(doc.path)
+        : isGuide
+          ? '使用指南.md'
+          : '未命名 ' + ++untitled + '.' + newExtension()),
     text: doc?.text ?? (isGuide ? guide.replace(/\r\n?/g, '\n') : ''),
     base: '',
     path: doc?.path || null,
     encoding: doc?.encoding || 'UTF-8',
     bom: doc?.bom ?? false,
-    eol: doc?.eol || 'CRLF',
+    eol: doc?.eol || prefs.defaultEol,
     host,
     stamp: doc?.stamp || null,
     format: '',
     writer: null!,
     isGuide,
     external: false,
+    locked: false,
   }
   t.base = t.text
   t.format = format(t)
@@ -135,21 +172,21 @@ export function reopen() {
 }
 export async function saveDoc(t = current, as = false, auto = false): Promise<boolean> {
   if (t.saving) return t.saving
+  if (t.moving || (t.locked && !as)) {
+    if (!auto) toast('当前文档已锁定，解除只读或使用另存为。')
+    return false
+  }
   const work = async (): Promise<boolean> => {
     nativeOnly()
     let path = t.path
     let stamp = t.stamp
     if (!path || as) {
       const initial = path || (root ? root.replace(/[\\/]+$/, '') + '\\' : '') + t.name
+      const preferred = t.name.split('.').at(-1)?.toLowerCase() || ''
+      const first = extensions.includes(preferred) ? preferred : newExtension()
       path = await saveAs('保存 Markdown 文档', initial, [
-        'md',
-        'markdown',
-        'txt',
-        'mdown',
-        'mkd',
-        'qmd',
-        'mdx',
-        'rmd',
+        first,
+        ...extensions.filter((ext) => ext !== first),
       ])
       if (!path) return false
       if (tabs.some((other) => other !== t && same(other.path, path!)))
@@ -217,6 +254,10 @@ export async function saveAll() {
 }
 export async function closeTab(t = current) {
   if (!tabs.includes(t)) return
+  if (t.moving) {
+    toast('文件操作进行中，请稍候。')
+    return
+  }
   if (t.saving) await t.saving
   if (dirty(t)) {
     select(t)
@@ -229,7 +270,7 @@ export async function closeTab(t = current) {
   }
   const idx = tabs.indexOf(t)
   if (idx < 0) return
-  if (t.path) recentClosed = [...recentClosed.slice(-11), t.path]
+  if (t.path && prefs.recordRecent) recentClosed = [...recentClosed.slice(-11), t.path]
   clearTimeout(t.timer)
   tabs.splice(idx, 1)
   t.writer.destroy()
@@ -239,10 +280,13 @@ export async function closeTab(t = current) {
   else events.dirty()
   schedule()
 }
-export function jump(n: number) {
+export function jump(n: number, column = 1) {
   const v = current.writer.view
-  const line = v.state.doc.line(Math.max(1, Math.min(n, v.state.doc.lines)))
-  v.dispatch({ selection: { anchor: line.from }, scrollIntoView: true })
+  const line = v.state.doc.line(Math.max(1, Math.min(Math.trunc(n), v.state.doc.lines)))
+  let offset = Math.min(line.length, Math.max(0, column - 1))
+  // Editor integrations pass one-based UTF-16 columns. Do not split a surrogate pair.
+  if (offset && /[\uDC00-\uDFFF]/.test(line.text[offset] || '')) offset--
+  v.dispatch({ selection: { anchor: line.from + offset }, scrollIntoView: true })
   v.focus()
 }
 export function insert(text: string, tab = current) {
@@ -264,9 +308,13 @@ export async function checkExternal() {
   events.dirty()
   toast('磁盘文件有变化，点击底栏「磁盘已变化」查看。')
 }
-export async function reload() {
+export async function reload(encoding?: string) {
   const t = current
-  if (!t.path) return
+  if (!t.path) throw Error('当前文档尚未保存到磁盘')
+  if (t.saving) await t.saving
+  if (t.moving || !tabs.includes(t)) return
+  const previous = t.text,
+    path = t.path
   if (
     dirty(t) &&
     !(await ask('重新读取文件？', '将放弃当前编辑，读取磁盘上的版本。', [
@@ -275,10 +323,18 @@ export async function reload() {
     ]))
   )
     return
-  const doc = await readDoc(t.path)
+  const doc = encoding ? await invoke<Disk>('reopen_encoded', { path, encoding }) : await readDoc(path)
+  if (t.path !== path || t.text !== previous || !tabs.includes(t) || t.moving || t.saving)
+    throw Error('正文已变化，已取消重新读取。')
   const v = t.writer.view
-  v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc.text } })
+  v.dispatch({
+    changes: { from: 0, to: v.state.doc.length, insert: doc.text },
+    selection: { anchor: Math.min(v.state.selection.main.head, doc.text.length) },
+    userEvent: 'input.reload',
+  })
+  clearTimeout(t.timer)
   Object.assign(t, doc, { external: false, base: doc.text, format: format(doc) })
+  if (t === current) events.activate()
   events.dirty()
   schedule()
 }
@@ -302,10 +358,14 @@ export async function snapshot(clean = false) {
     ...(!clean && dirty(t) ? { text: t.text } : {}),
   }))
   await invoke('write_session', {
-    data: JSON.stringify({ v: 1, root, items, active: tabs.indexOf(current), clean }),
+    data: JSON.stringify(
+      clean && !prefs.restore
+        ? { v: 1, root: '', items: [], active: 0, clean }
+        : { v: 1, root, items, active: tabs.indexOf(current), clean },
+    ),
   })
 }
-export async function restore() {
+export async function restore(primary = true, startup: string[] = []) {
   let recovered = 0,
     missing = 0
   try {
@@ -344,7 +404,7 @@ export async function restore() {
         }
         if (tabs.length) select(tabs[data.active] ?? tabs[0])
       }
-    } else if (!desktop || !(await invoke<string[]>('startup_paths')).length) showGuide()
+    } else if (primary && (!desktop || !startup.length)) showGuide()
   } catch (e) {
     error('读取上次会话失败 ' + e)
   }
@@ -353,6 +413,10 @@ export async function restore() {
   ready = true
 }
 export async function mayQuit() {
+  if (tabs.some((t) => t.moving)) {
+    toast('请先等待文件操作完成')
+    return false
+  }
   await Promise.all(tabs.map((t) => t.saving))
   const changed = tabs.filter(dirty)
   if (changed.length) {

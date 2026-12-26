@@ -1,5 +1,9 @@
 //! Local files are the source of truth. Edits retain encoding and line endings,
 //! while change stamps refer to the original bytes, never to normalized text.
+pub mod convert;
+pub mod net_images;
+pub mod ops;
+mod vector;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use encoding_rs::GBK;
 use serde::Serialize;
@@ -15,7 +19,7 @@ use std::{
         Mutex,
     },
 };
-use tauri::{AppHandle, Manager};
+
 use tempfile::NamedTempFile;
 use walkdir::WalkDir;
 
@@ -287,16 +291,17 @@ fn encode(text: &str, eol: &str, bom: bool, encoding: &str) -> Outcome<Vec<u8>> 
             bytes.extend_from_slice(text.as_bytes());
             Ok(bytes)
         }
-        "GBK" if !bom => {
-            let (bytes, _, invalid) = GBK.encode(&text);
+        "GBK" | "Big5" | "Shift_JIS" | "Windows-1252" | "EUC-KR" if !bom => {
+            let codec = ops::legacy_codec(encoding)?;
+            let (bytes, _, invalid) = codec.encode(&text);
             if invalid {
-                return Err("GBK 无法保存某些字符，请改用 UTF-8 保存。".into());
+                return Err(format!("{encoding} 无法保存某些字符，请改用 UTF-8 保存。"));
             }
             Ok(bytes.into_owned())
         }
-        "UTF-16LE" | "UTF-16BE" if bom => {
+        "UTF-16LE" | "UTF-16BE" => {
             let mut bytes = Vec::new();
-            for unit in std::iter::once(0xfeff).chain(text.encode_utf16()) {
+            for unit in bom.then_some(0xfeff).into_iter().chain(text.encode_utf16()) {
                 let pair = if encoding == "UTF-16LE" {
                     unit.to_le_bytes()
                 } else {
@@ -383,6 +388,15 @@ pub struct Entry {
     name: String,
     path: String,
     dir: bool,
+    changed: u64,
+    created: u64,
+    bytes: u64,
+}
+
+fn time_key(time: io::Result<std::time::SystemTime>) -> u64 {
+    time.ok()
+        .and_then(|stamp| stamp.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 fn ignored_dir(path: &Path) -> bool {
@@ -394,7 +408,11 @@ fn ignored_dir(path: &Path) -> bool {
     )
 }
 
+#[cfg(test)]
 fn list(path: &Path) -> Outcome<Vec<Entry>> {
+    list_visible(path, false, true)
+}
+fn list_visible(path: &Path, all: bool, hidden: bool) -> Outcome<Vec<Entry>> {
     check_path(path)?;
     let children = fs::read_dir(path).map_err(|e| io_error(path, e))?;
     let mut result = Vec::new();
@@ -404,8 +422,9 @@ fn list(path: &Path) -> Outcome<Vec<Entry>> {
             continue;
         };
         if is_link(&meta)
+            || (!hidden && hidden_path(&path, &meta))
             || (meta.is_dir() && ignored_dir(&path))
-            || (!meta.is_dir() && (!meta.is_file() || !is_doc(&path)))
+            || (!meta.is_dir() && (!meta.is_file() || (!all && !is_doc(&path))))
         {
             continue;
         }
@@ -416,6 +435,9 @@ fn list(path: &Path) -> Outcome<Vec<Entry>> {
             name: child.file_name().to_string_lossy().into_owned(),
             path: full,
             dir: meta.is_dir(),
+            changed: time_key(meta.modified()),
+            created: time_key(meta.created()),
+            bytes: if meta.is_file() { meta.len() } else { 0 },
         });
     }
     result.sort_by_cached_key(|e| (!e.dir, e.name.to_lowercase()));
@@ -423,27 +445,65 @@ fn list(path: &Path) -> Outcome<Vec<Entry>> {
 }
 
 #[tauri::command]
-pub async fn list_dir(path: String) -> Outcome<Vec<Entry>> {
-    background(move || list(Path::new(&path))).await
+pub async fn list_dir(
+    path: String,
+    all: Option<bool>,
+    hidden: Option<bool>,
+) -> Outcome<Vec<Entry>> {
+    background(move || {
+        list_visible(
+            Path::new(&path),
+            all.unwrap_or(false),
+            hidden.unwrap_or(true),
+        )
+    })
+    .await
 }
 
 // File name lookup does not open or decode any of the documents.
 #[tauri::command]
-pub async fn list_documents(path: String) -> Outcome<Vec<String>> {
+pub async fn list_documents(
+    path: String,
+    all: Option<bool>,
+    hidden: Option<bool>,
+    exclude: Option<String>,
+    order: Option<String>,
+) -> Outcome<Vec<String>> {
     background(move || {
         let root = Path::new(&path);
         check_path(root)?;
         fs::read_dir(root).map_err(|e| io_error(root, e))?;
         let mut names = Vec::new();
-        for item in document_tree(root).take(50_000) {
+        let sort = order.as_deref().unwrap_or("name");
+        let use_metadata = matches!(sort, "changed" | "created" | "bytes");
+        for item in visible_tree(
+            root,
+            all.unwrap_or(false),
+            hidden.unwrap_or(true),
+            exclusions(exclude.as_deref().unwrap_or(""))?,
+        )
+        .take(50_000)
+        {
             if let Ok(full) = path_string(item.path()) {
-                names.push(full);
+                let key = if use_metadata {
+                    item.metadata().ok().map_or(0, |meta| match sort {
+                        "changed" => time_key(meta.modified()),
+                        "created" => time_key(meta.created()),
+                        _ => meta.len(),
+                    })
+                } else {
+                    0
+                };
+                names.push((full, key));
                 if names.len() >= 10_000 {
                     break;
                 }
             }
         }
-        Ok(names)
+        if use_metadata {
+            names.sort_by_key(|v| std::cmp::Reverse(v.1));
+        }
+        Ok(names.into_iter().map(|(name, _)| name).collect())
     })
     .await
 }
@@ -453,43 +513,119 @@ pub struct Hit {
     path: String,
     line: usize,
     excerpt: String,
+    start: usize,
+    end: usize,
 }
 
-fn document_tree(root: &Path) -> impl Iterator<Item = walkdir::DirEntry> {
+fn hidden_path(path: &Path, meta: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    meta.file_attributes() & 2 != 0
+        || path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+}
+fn exclusions(value: &str) -> Outcome<Option<regex::Regex>> {
+    if value.trim().is_empty() {
+        return Ok(None);
+    }
+    if value.chars().count() > 500 {
+        return Err("排除模式太长".into());
+    }
+    let patterns = value
+        .split([',', '，'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.split('*')
+                .map(regex::escape)
+                .collect::<Vec<_>>()
+                .join(".*")
+        })
+        .collect::<Vec<_>>()
+        .join("|");
+    if patterns.is_empty() {
+        return Ok(None);
+    }
+    regex::RegexBuilder::new(&format!("^(?:{patterns})$"))
+        .case_insensitive(true)
+        .size_limit(2 * MIB)
+        .build()
+        .map(Some)
+        .map_err(|e| format!("文件筛选表达式无效：{e}"))
+}
+fn visible_tree(
+    root: &Path,
+    all: bool,
+    hidden: bool,
+    ignored: Option<regex::Regex>,
+) -> impl Iterator<Item = walkdir::DirEntry> {
     WalkDir::new(root)
         .follow_links(false)
         .max_depth(64)
         .sort_by_file_name()
         .into_iter()
-        .filter_entry(|e| {
+        .filter_entry(move |e| {
             e.depth() == 0
                 || (!e.file_type().is_symlink()
+                    && !ignored
+                        .as_ref()
+                        .is_some_and(|p| p.is_match(&e.file_name().to_string_lossy()))
+                    && (hidden || e.metadata().is_ok_and(|m| !hidden_path(e.path(), &m)))
                     && (!e.file_type().is_dir()
                         || (!ignored_dir(e.path())
                             && e.metadata().is_ok_and(|meta| !is_link(&meta)))))
         })
         .flatten()
-        .filter(|e| {
+        .filter(move |e| {
             e.file_type().is_file()
-                && is_doc(e.path())
+                && (all || is_doc(e.path()))
                 && e.metadata().is_ok_and(|meta| !is_link(&meta))
         })
 }
 
+#[cfg(test)]
 fn search(root: &Path, query: &str, case_sensitive: bool) -> Outcome<Vec<Hit>> {
+    search_with(root, query, case_sensitive, false, false, true, "", false)
+}
+fn search_with(
+    root: &Path,
+    query: &str,
+    case_sensitive: bool,
+    regexp: bool,
+    whole_word: bool,
+    hidden: bool,
+    exclude: &str,
+    markdown_only: bool,
+) -> Outcome<Vec<Hit>> {
     check_path(root)?;
     fs::read_dir(root).map_err(|e| io_error(root, e))?;
     let mut results = Vec::new();
     if query.is_empty() {
         return Ok(results);
     }
-    let needle = if case_sensitive {
+    if query.len() > 8192 {
+        return Err("搜索表达式过长".into());
+    }
+    let needle = if regexp {
         query.to_string()
     } else {
-        query.to_lowercase()
+        regex::escape(query)
     };
-    for entry in document_tree(root) {
+    let pattern = if whole_word {
+        format!(r"\b(?:{needle})\b")
+    } else {
+        needle
+    };
+    let matcher = regex::RegexBuilder::new(&pattern)
+        .case_insensitive(!case_sensitive)
+        .size_limit(4 * MIB)
+        .build()
+        .map_err(|e| format!("搜索表达式无效：{e}"))?;
+    for entry in visible_tree(root, false, hidden, exclusions(exclude)?) {
         let path = entry.path();
+        if markdown_only && extension(path) == "txt" {
+            continue;
+        }
         let Ok(bytes) = read_limited(path, 8 * MIB) else {
             continue;
         };
@@ -498,34 +634,41 @@ fn search(root: &Path, query: &str, case_sensitive: bool) -> Outcome<Vec<Hit>> {
         };
         let (normalized, _) = normalize(text);
         for (index, line) in normalized.lines().enumerate() {
-            let folded;
-            let haystack = if case_sensitive {
-                line
-            } else {
-                folded = line.to_lowercase();
-                &folded
-            };
-            let Some(at) = haystack.find(&needle) else {
-                continue;
-            };
-            // Never cut through the middle of a UTF-8 code point.
-            let start = haystack[..at].chars().count().saturating_sub(60);
-            let mut chars = line.chars().skip(start);
-            let mut excerpt = String::new();
-            if start > 0 {
-                excerpt.push('…');
-            }
-            excerpt.extend(chars.by_ref().take(170));
-            if chars.next().is_some() {
-                excerpt.push('…');
-            }
-            results.push(Hit {
-                path: path_string(path)?,
-                line: index + 1,
-                excerpt,
-            });
-            if results.len() == SEARCH_LIMIT {
-                return Ok(results);
+            let mut previous = 0;
+            let mut units = 0;
+            for matched in matcher.find_iter(line) {
+                let at = matched.start();
+                units += line[previous..at].encode_utf16().count();
+                let start = units;
+                units += matched.as_str().encode_utf16().count();
+                previous = matched.end();
+                // Collect a bounded context on either side of this particular
+                // match, including when a long line contains hundreds of hits.
+                let left = line[..at]
+                    .char_indices()
+                    .rev()
+                    .nth(59)
+                    .map_or(0, |(i, _)| i);
+                let mut chars = line[left..].chars();
+                let mut excerpt = if left > 0 {
+                    String::from("…")
+                } else {
+                    String::new()
+                };
+                excerpt.extend(chars.by_ref().take(170));
+                if chars.next().is_some() {
+                    excerpt.push('…')
+                }
+                results.push(Hit {
+                    path: path_string(path)?,
+                    line: index + 1,
+                    excerpt,
+                    start,
+                    end: units,
+                });
+                if results.len() == SEARCH_LIMIT {
+                    return Ok(results);
+                }
             }
         }
     }
@@ -533,8 +676,29 @@ fn search(root: &Path, query: &str, case_sensitive: bool) -> Outcome<Vec<Hit>> {
 }
 
 #[tauri::command]
-pub async fn search_folder(path: String, query: String, case_sensitive: bool) -> Outcome<Vec<Hit>> {
-    background(move || search(Path::new(&path), &query, case_sensitive)).await
+pub async fn search_folder(
+    path: String,
+    query: String,
+    case_sensitive: bool,
+    regexp: Option<bool>,
+    whole_word: Option<bool>,
+    hidden: Option<bool>,
+    exclude: Option<String>,
+    markdown_only: Option<bool>,
+) -> Outcome<Vec<Hit>> {
+    background(move || {
+        search_with(
+            Path::new(&path),
+            &query,
+            case_sensitive,
+            regexp.unwrap_or(false),
+            whole_word.unwrap_or(false),
+            hidden.unwrap_or(true),
+            exclude.as_deref().unwrap_or(""),
+            markdown_only.unwrap_or(false),
+        )
+    })
+    .await
 }
 
 fn decode_base64(data: &str, max: usize) -> Outcome<Vec<u8>> {
@@ -611,9 +775,17 @@ fn decode_url_path(src: &str) -> Outcome<PathBuf> {
 }
 
 fn check_local(path: &Path) -> Outcome<()> {
+    #[cfg(windows)]
+    if let Some(Component::Prefix(prefix)) = path.components().next() {
+        // fs::canonicalize on a local volume returns a verbatim disk path.
+        // Neither verbatim UNC nor device paths are local disk paths.
+        if matches!(prefix.kind(), std::path::Prefix::VerbatimDisk(_)) {
+            return check_path(path);
+        }
+    }
     let raw = path.as_os_str().to_string_lossy().replace('/', "\\");
     if raw.starts_with(r"\\") {
-        return Err("不加载网络共享图片。".into());
+        return Err("不加载网络共享或设备路径。".into());
     }
     Ok(())
 }
@@ -660,6 +832,52 @@ fn image_path(src: &str, document: Option<&Path>) -> Outcome<PathBuf> {
     Ok(resolved)
 }
 
+// Video and audio come from the same bounded, document-relative directory
+// as illustrations. Reject unrelated files that happen to have a media suffix.
+fn media_type(ext: &str, bytes: &[u8]) -> Outcome<&'static str> {
+    let iso = bytes.get(4..8) == Some(b"ftyp") && bytes.len() >= 16;
+    let webm = bytes.starts_with(b"\x1A\x45\xDF\xA3");
+    Ok(match ext {
+        "mp4" | "m4v" if iso => "video/mp4",
+        "m4a" if iso => "audio/mp4",
+        "webm" if webm => "video/webm",
+        "weba" if webm => "audio/webm",
+        "oga" | "ogg" if bytes.starts_with(b"OggS") => "audio/ogg",
+        "ogv" if bytes.starts_with(b"OggS") => "video/ogg",
+        "flac" if bytes.starts_with(b"fLaC") => "audio/flac",
+        "wav" if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") => "audio/wav",
+        "mp3"
+            if bytes.starts_with(b"ID3")
+                || (bytes.first() == Some(&0xff)
+                    && bytes.get(1).is_some_and(|b| b & 0xe0 == 0xe0)) =>
+        {
+            "audio/mpeg"
+        }
+        _ => return Err("文件头或音视频类型不匹配。".into()),
+    })
+}
+
+fn media_file(src: &str, doc: &Path) -> Outcome<String> {
+    check_path(doc)?;
+    check_local(doc)?;
+    if !is_doc(doc) || !doc.is_file() {
+        return Err("请先保存 Markdown 文档。".into());
+    }
+    let decoded = decode_url_path(src)?;
+    if decoded.is_absolute() || decoded.has_root() {
+        return Err("请使用相对媒体路径。".into());
+    }
+    let source = image_path(src, Some(doc))?;
+    let bytes = read_limited(&source, IMAGE_LIMIT)?;
+    let mime = media_type(&extension(&source), &bytes)?;
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
+#[tauri::command]
+pub async fn read_media(src: String, path: String) -> Outcome<String> {
+    background(move || media_file(&src, Path::new(&path))).await
+}
+
 #[tauri::command]
 pub async fn read_image(src: String, path: Option<String>) -> Outcome<String> {
     background(move || {
@@ -671,14 +889,35 @@ pub async fn read_image(src: String, path: Option<String>) -> Outcome<String> {
     .await
 }
 
+#[cfg(test)]
 fn save_image(doc: &Path, name: &str, bytes: &[u8]) -> Outcome<String> {
+    save_image_in(doc, name, bytes, "assets")
+}
+fn save_image_in(doc: &Path, name: &str, bytes: &[u8], mode: &str) -> Outcome<String> {
     check_path(doc)?;
     check_local(doc)?;
     if !is_doc(doc) {
         return Err("请先保存当前文档。".into());
     }
     let (ext, _) = image_type(bytes)?;
-    let directory = doc.parent().ok_or("文档目录无效。")?.join("assets");
+    let parent = doc.parent().ok_or("文档目录无效。")?;
+    let leaf = match mode {
+        "named" => format!(
+            "{}.assets",
+            doc.file_stem()
+                .and_then(OsStr::to_str)
+                .ok_or("无效的文档名")?
+        ),
+        "same" => String::new(),
+        "images" => "images".to_string(),
+        "assets" => "assets".to_string(),
+        _ => return Err("不支持该图片目录规则".into()),
+    };
+    let directory = if leaf.is_empty() {
+        parent.to_owned()
+    } else {
+        parent.join(&leaf)
+    };
     match fs::create_dir(&directory) {
         Ok(()) => {}
         Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
@@ -707,20 +946,58 @@ fn save_image(doc: &Path, name: &str, bytes: &[u8]) -> Outcome<String> {
             return Err(err);
         }
     }
-    Ok(format!("assets/{filename}"))
+    Ok(if leaf.is_empty() {
+        filename
+    } else {
+        format!("{leaf}/{filename}")
+    })
 }
 
 #[tauri::command]
-pub async fn import_image(path: String, name: String, data: String) -> Outcome<String> {
-    background(move || save_image(Path::new(&path), &name, &decode_base64(&data, IMAGE_LIMIT)?))
-        .await
+pub async fn import_image(
+    path: String,
+    name: String,
+    data: String,
+    folder: Option<String>,
+) -> Outcome<String> {
+    background(move || {
+        save_image_in(
+            Path::new(&path),
+            &name,
+            &decode_base64(&data, IMAGE_LIMIT)?,
+            folder.as_deref().unwrap_or("assets"),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn save_resource(path: String, data: String) -> Outcome<()> {
+    background(move || {
+        let target = Path::new(&path);
+        check_local(target)?;
+        check_path(target)?;
+        let bytes = decode_base64(&data, IMAGE_LIMIT)?;
+        let (kind, _) = image_type(&bytes)?;
+        let ext = extension(target);
+        if !(kind == ext || (kind == "jpg" && ext == "jpeg")) {
+            return Err("扩展名必须与实际图片格式一致。".into());
+        }
+        if kind == "svg" {
+            vector::check(&bytes)?;
+        }
+        write_atomic(target, &bytes, None, false)
+    })
+    .await
 }
 
 fn write_output(path: &Path, bytes: &[u8]) -> Outcome<()> {
     match extension(path).as_str() {
         "html" | "htm" if std::str::from_utf8(bytes).is_ok() => {}
+        "png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => {}
+        "jpg" | "jpeg" if bytes.starts_with(&[255, 216, 255]) && bytes.ends_with(&[255, 217]) => {}
         "docx" if bytes.starts_with(b"PK\x03\x04") => {}
-        _ => return Err("导出格式与文件名不符，请选择 .html 或 .docx。".into()),
+        _ => return Err("导出格式与文件名不符，请检查输出扩展名。".into()),
     }
     write_atomic(path, bytes, None, false)
 }
@@ -730,17 +1007,9 @@ pub async fn write_export(path: String, data: String) -> Outcome<()> {
     background(move || write_output(Path::new(&path), &decode_base64(&data, EXPORT_LIMIT)?)).await
 }
 
-fn session_path(app: &AppHandle) -> Outcome<PathBuf> {
-    let dir = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|e| format!("找不到本地数据目录：{e}"))?;
-    Ok(dir.join("session.json"))
-}
-
 #[tauri::command]
-pub async fn read_session(app: AppHandle) -> Outcome<Option<String>> {
-    let path = session_path(&app)?;
+pub async fn read_session(window: tauri::WebviewWindow) -> Outcome<Option<String>> {
+    let path = crate::editor_windows::session(&window)?;
     background(move || {
         if !path.try_exists().map_err(|e| io_error(&path, e))? {
             return Ok(None);
@@ -772,27 +1041,233 @@ fn save_snapshot(path: &Path, data: &str, ticket: u64, last: &Mutex<u64>) -> Out
 }
 
 #[tauri::command]
-pub async fn write_session(app: AppHandle, data: String) -> Outcome<()> {
-    let path = session_path(&app)?;
+pub async fn write_session(window: tauri::WebviewWindow, data: String) -> Outcome<()> {
+    let path = crate::editor_windows::session(&window)?;
     let ticket = NEXT_SNAPSHOT.fetch_add(1, Ordering::Relaxed);
+    if window.label() != "main" {
+        return background(move || {
+            static SERIAL: Mutex<Option<std::collections::HashMap<PathBuf, u64>>> =
+                Mutex::new(None);
+            let mut locked = SERIAL.lock().map_err(|_| "会话服务中断")?;
+            let last = locked
+                .get_or_insert_with(Default::default)
+                .entry(path.clone())
+                .or_insert(0);
+            if ticket <= *last {
+                return Ok(());
+            }
+            let clean = serde_json::from_str::<serde_json::Value>(&data)
+                .map_err(|_| "无效的会话")?["clean"]
+                == true;
+            if clean {
+                if path.exists() {
+                    fs::remove_file(&path).map_err(|e| io_error(&path, e))?
+                }
+            } else {
+                save_snapshot(&path, &data, ticket, &Mutex::new(*last))?
+            }
+            *last = ticket;
+            Ok(())
+        })
+        .await;
+    }
     background(move || save_snapshot(&path, &data, ticket, &LAST_SNAPSHOT)).await
 }
 
 #[tauri::command]
-pub fn startup_paths() -> Vec<String> {
-    env::args_os()
-        .skip(1)
-        .filter(|a| !a.to_string_lossy().starts_with('-'))
-        .filter_map(|a| fs::canonicalize(a).ok())
-        .filter(|p| p.is_dir() || (p.is_file() && is_doc(p)))
-        .filter_map(|p| path_string(&p).ok())
-        .collect()
+pub fn startup_paths() -> Vec<OpenTarget> {
+    let Ok(cwd) = env::current_dir() else {
+        return Vec::new();
+    };
+    open_targets(
+        &cwd,
+        env::args_os()
+            .skip(1)
+            .filter_map(|arg| arg.into_string().ok()),
+    )
+}
+
+#[derive(Clone, Serialize)]
+pub struct OpenTarget {
+    path: String,
+    line: Option<u32>,
+    column: Option<u32>,
+    directory: bool,
+    create: bool,
+}
+
+// Accept a literal path, or --goto FILE:LINE[:COLUMN]. Parse numeric suffixes
+// from the right so a Windows volume prefix is never mistaken for a line.
+fn split_position(value: &str) -> (&str, Option<u32>, Option<u32>) {
+    let split = |s: &str| -> Option<u32> {
+        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse().ok().filter(|&v| v > 0)
+    };
+    if let Some((prefix, last)) = value.rsplit_once(':') {
+        if let Some(tail) = split(last) {
+            if let Some((path, n)) = prefix.rsplit_once(':') {
+                if let Some(line) = split(n) {
+                    return (path, Some(line), Some(tail));
+                }
+            }
+            return (prefix, Some(tail), None);
+        }
+    }
+    (value, None, None)
+}
+
+pub fn open_targets(cwd: &Path, args: impl IntoIterator<Item = String>) -> Vec<OpenTarget> {
+    let mut result = Vec::new();
+    let mut goto = false;
+    let mut literal = false;
+    let mut new_in = false;
+    for arg in args {
+        if !literal && arg == "--" {
+            literal = true;
+            continue;
+        }
+        if !literal && matches!(arg.as_str(), "-g" | "--goto") {
+            goto = true;
+            new_in = false;
+            continue;
+        }
+        if !literal && arg == "--new-in" {
+            new_in = true;
+            goto = false;
+            continue;
+        }
+        if !literal && arg.starts_with('-') {
+            goto = false;
+            new_in = false;
+            continue;
+        }
+        let create = std::mem::take(&mut new_in);
+        let (file, line, column) = if goto {
+            split_position(&arg)
+        } else {
+            (arg.as_str(), None, None)
+        };
+        goto = false;
+        if file.is_empty() {
+            continue;
+        }
+        let path = cwd.join(file);
+        if check_path(&path).is_err() || check_local(&path).is_err() {
+            continue;
+        }
+        let Ok(resolved) = fs::canonicalize(&path) else {
+            continue;
+        };
+        if check_local(&resolved).is_err() {
+            continue;
+        }
+        let directory = resolved.is_dir();
+        if create && !directory {
+            continue;
+        }
+        let ext = extension(&resolved);
+        if !directory
+            && !(resolved.is_file() && (is_doc(&resolved) || convert::reader(&ext).is_ok()))
+        {
+            continue;
+        }
+        if let Ok(path) = path_string(&resolved) {
+            result.push(OpenTarget {
+                path,
+                line,
+                column,
+                directory,
+                create,
+            });
+        }
+    }
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn scoped_media_is_local_and_type_checked() {
+        let root = tempdir().unwrap();
+        let parent = root.path().join("notes");
+        fs::create_dir(&parent).unwrap();
+        let doc = parent.join("hello.md");
+        fs::write(&doc, "test").unwrap();
+        let wave = b"RIFF\x24\0\0\0WAVEfmt ";
+        fs::write(parent.join("一 首.wav"), wave).unwrap();
+        fs::write(parent.join("invalid.mp4"), wave).unwrap();
+        fs::write(root.path().join("other.wav"), wave).unwrap();
+        assert!(media_file("一%20首.wav", &doc)
+            .unwrap()
+            .starts_with("data:audio/wav;base64,"));
+        assert_eq!(
+            media_type("webm", b"\x1A\x45\xDF\xA3").unwrap(),
+            "video/webm"
+        );
+        let canonical_doc = fs::canonicalize(&doc).unwrap();
+        assert!(media_file("一%20首.wav", &canonical_doc).is_ok());
+        for untrusted in [
+            r"\\server\volume\file.wav",
+            r"\\?\UNC\server\volume\file.wav",
+            r"\\.\COM1",
+            "//server/volume/file.wav",
+        ] {
+            assert!(check_local(Path::new(untrusted)).is_err());
+        }
+        assert!(media_file("invalid.mp4", &doc).is_err());
+        assert!(media_file("../other.wav", &doc).is_err());
+        assert!(media_file("https://invalid.test/sample.mp4", &doc).is_err());
+    }
+
+    #[test]
+    fn launch_targets_handle_imports_and_editor_positions() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        for name in ["一 篇.md", "表.csv", "文档.docx", "not-a-doc.exe"] {
+            fs::write(root.join(name), b"sample").unwrap();
+        }
+        fs::create_dir(root.join("books.md")).unwrap();
+        let targets = open_targets(
+            root,
+            [
+                "--goto",
+                "一 篇.md:12:6",
+                "表.csv",
+                "文档.docx",
+                "not-a-doc.exe",
+                "books.md",
+            ]
+            .map(str::to_string),
+        );
+        assert_eq!(targets.len(), 4);
+        assert_eq!((targets[0].line, targets[0].column), (Some(12), Some(6)));
+        assert!(targets[3].directory);
+        let create = open_targets(
+            root,
+            ["--new-in", "一 篇.md", "--new-in", "books.md", "表.csv"].map(str::to_string),
+        );
+        assert_eq!(create.len(), 2);
+        assert!(create[0].create && !create[1].create);
+        let canonical = fs::canonicalize(root).unwrap();
+        let canonical_target = open_targets(&canonical, ["-g", "一 篇.md:2"].map(str::to_string));
+        assert_eq!(canonical_target[0].path, targets[0].path);
+        assert_eq!(canonical_target[0].line, Some(2));
+        assert!(open_targets(root, ["--goto", "一 篇.md:2:0"].map(str::to_string)).is_empty());
+        assert_eq!(
+            split_position(r"D:\\writing\essay.md:15"),
+            (r"D:\\writing\essay.md", Some(15), None)
+        );
+        assert_eq!(
+            split_position(r"D:\\writing\essay.md"),
+            (r"D:\\writing\essay.md", None, None)
+        );
+        assert!(open_targets(root, ["一 篇.md:4".to_string()]).is_empty());
+    }
 
     fn save(path: &Path, text: &str, stamp: Option<&str>) -> Outcome<Document> {
         save_document(
@@ -927,6 +1402,8 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert!(entries[0].dir);
         assert_eq!(entries[1].name, "A.md");
+        assert_eq!(entries[1].bytes, "first\r\nink 中文".len() as u64);
+        assert!(entries[1].changed > 0);
         let hits = search(root, "Ink", true).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].line, 3);
@@ -937,6 +1414,57 @@ mod tests {
         assert_eq!(search(root, "Ink", true).unwrap().len(), SEARCH_LIMIT);
     }
 
+    #[test]
+    fn search_modes_and_filters_preserve_utf16_offsets() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("笔记.md"), "墨🖋 Run42\nrun123\nmyRun42x").unwrap();
+        fs::write(root.join("tmp-note.md"), "Run42").unwrap();
+        fs::write(root.join("ignore.txt"), "Run42").unwrap();
+        fs::write(root.join(".hidden.md"), "Run42").unwrap();
+        fs::create_dir(root.join("build")).unwrap();
+        fs::write(root.join("build/test.md"), "Run42").unwrap();
+        let result = search_with(
+            root,
+            r"Run\d{2}",
+            true,
+            true,
+            true,
+            false,
+            "tmp*,build",
+            true,
+        )
+        .unwrap();
+        assert_eq!(result.len(), 1);
+        fs::write(root.join("same.md"), "a🖋xx🖋xx\nx").unwrap();
+        let items = search(root, "xx", true).unwrap();
+        assert_eq!(
+            items.iter().map(|h| (h.start, h.end)).collect::<Vec<_>>(),
+            [(3, 5), (7, 9)]
+        );
+        assert_eq!((result[0].line, result[0].start, result[0].end), (1, 4, 9));
+        assert!(search_with(root, "[", false, true, false, true, "", false).is_err());
+        assert_eq!(
+            search_with(root, "run42", false, false, true, true, "", false)
+                .unwrap()
+                .len(),
+            5
+        );
+    }
+    #[test]
+    fn named_media_folder_and_escaped_references() {
+        let d = tempdir().unwrap();
+        let file = d.path().join("示例 #1.md");
+        fs::write(&file, "").unwrap();
+        let data = b"\x89PNG\r\n\x1a\n...";
+        let path = save_image_in(&file, "图片.png", data, "named").unwrap();
+        assert!(path.starts_with("示例 #1.assets/"));
+        assert!(image_path(&path.replace(" #", "%20%23"), Some(&file)).is_ok());
+        assert!(save_image_in(&file, "name.png", data, "../other").is_err());
+        assert!(save_image_in(&file, "name.png", data, "images")
+            .unwrap()
+            .starts_with("images/"));
+    }
     #[test]
     fn image_import_and_path_containment() {
         let dir = tempdir().unwrap();

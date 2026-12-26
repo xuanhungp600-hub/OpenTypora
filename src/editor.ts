@@ -9,7 +9,7 @@ import {
 } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
-import { languages } from '@codemirror/language-data'
+import { codeParser } from './code-languages'
 import {
   syntaxHighlighting,
   HighlightStyle,
@@ -18,9 +18,12 @@ import {
   foldGutter,
   foldKeymap,
 } from '@codemirror/language'
-import { search, searchKeymap } from '@codemirror/search'
+import { closeCompletion } from '@codemirror/autocomplete'
+import { search, searchKeymap, searchPanelOpen, getSearchQuery } from '@codemirror/search'
 import { tags as t } from '@lezer/highlight'
 import { command, writingInput, writingKeys } from './editor-actions'
+import { codeKeys } from './code-tools'
+import { prefs } from './config'
 import { tableEnter } from './editor-table'
 import { writingHints, followCaret } from './assist'
 import { extraSyntax, live, redraw } from './editor-live'
@@ -75,8 +78,97 @@ const markdownColors = HighlightStyle.define([
   { tag: [t.quote, t.contentSeparator], color: 'var(--muted)' },
 ])
 
+// Keep the real search query, regex and whole-word behavior in CodeMirror.
+const matchCounters = new WeakMap<EditorView, number>()
+function countMatches(view: EditorView) {
+  clearTimeout(matchCounters.get(view))
+  if (!searchPanelOpen(view.state)) return
+  matchCounters.set(
+    view,
+    window.setTimeout(() => {
+      if (!view.dom.isConnected || !searchPanelOpen(view.state)) return
+      const panel = view.dom.querySelector<HTMLElement>('.cm-search')
+      if (!panel) return
+      let count = panel.querySelector<HTMLElement>('.ink-results')
+      if (!count) {
+        count = document.createElement('output')
+        count.className = 'ink-results'
+        count.setAttribute('aria-live', 'polite')
+        panel.querySelector('[name=search]')?.after(count)
+      }
+      const query = getSearchQuery(view.state)
+      if (!query.search || !query.valid) {
+        count.textContent = query.search ? '表达式无效' : ''
+        return
+      }
+      if (view.state.doc.length > 2_000_000) {
+        count.textContent = ''
+        return
+      }
+      const cursor = query.getCursor(view.state),
+        selection = view.state.selection.main
+      const start = performance.now()
+      let total = 0,
+        index = 0,
+        bounded = false
+      for (let hit = cursor.next(); !hit.done; hit = cursor.next()) {
+        total++
+        if (hit.value.from === selection.from && hit.value.to === selection.to) index = total
+        if (total >= 10000 || (total % 128 === 0 && performance.now() - start > 24)) {
+          bounded = true
+          break
+        }
+      }
+      count.textContent = (index ? index + ' / ' : '') + total + (bounded ? '+' : '') + ' 处'
+    }, 95),
+  )
+}
 export class Writer {
   readonly view: EditorView
+  private readonly options = new Compartment()
+  private readonly syntax = new Compartment()
+  private mathMode = [prefs.inlineMath, prefs.legacyMath].join('/')
+  private markdownSyntax() {
+    return markdown({
+      base: markdownLanguage,
+      extensions: extraSyntax,
+      codeLanguages: codeParser,
+      addKeymap: false,
+      completeHTMLTags: false,
+    })
+  }
+  private locked = false
+  setLocked(locked: boolean) {
+    if (this.locked === locked) return
+    this.view.dom.querySelector<HTMLInputElement>('.if-cell')?.blur()
+    this.locked = locked
+    this.refreshSettings()
+  }
+  private editorOptions() {
+    return [
+      EditorState.tabSize.of(prefs.codeIndent),
+      this.source && !prefs.sourceWrap ? [] : EditorView.lineWrapping,
+      EditorState.readOnly.of(this.locked),
+      EditorView.editable.of(!this.locked),
+      EditorState.changeFilter.of((tr) => !this.locked || !tr.docChanged || tr.isUserEvent('input.reload')),
+      indentUnit.of(' '.repeat(prefs.listIndent)),
+      EditorView.contentAttributes.of({
+        spellcheck: String(prefs.spelling && !this.source),
+        'aria-label': 'Markdown 编辑器',
+        autocapitalize: 'off',
+      }),
+    ]
+  }
+  refreshSettings() {
+    const mode = [prefs.inlineMath, prefs.legacyMath].join('/')
+    const effects = [this.options.reconfigure(this.editorOptions()), redraw()]
+    if (this.mathMode !== mode) {
+      this.mathMode = mode
+      effects.push(this.syntax.reconfigure(this.markdownSyntax()))
+    }
+    this.view.dispatch({ effects })
+    this.view.requestMeasure()
+  }
   private readonly mode = new Compartment()
   private readonly preview
   private source = false
@@ -93,7 +185,6 @@ export class Writer {
     this.preview = [
       live(() => this.path),
       EditorView.editorAttributes.of({ class: 'if-live' }),
-      writingHints,
       writingInput,
       keymap.of([{ key: 'Enter', run: tableEnter }]),
     ]
@@ -102,39 +193,49 @@ export class Writer {
       doc: text,
       extensions: [
         EditorView.editorAttributes.of({ class: 'ink-writer' }),
-        EditorView.contentAttributes.of({
-          spellcheck: 'false',
-          'aria-label': 'Markdown 编辑器',
-          autocapitalize: 'off',
-        }),
+        this.options.of(this.editorOptions()),
         EditorState.phrases.of(phrases),
-        EditorView.lineWrapping,
-        EditorState.tabSize.of(4),
-        indentUnit.of('  '),
-        markdown({
-          base: markdownLanguage,
-          extensions: extraSyntax,
-          codeLanguages: languages,
-          addKeymap: false,
-          completeHTMLTags: false,
-        }),
+        this.syntax.of(this.markdownSyntax()),
         history(),
         search({ top: true }),
         syntaxHighlighting(colors),
+        codeKeys,
+        // Pending completion timers may outlive a compartment. Keep their
+        // state mounted, and close/hide suggestions when switching modes.
+        writingHints,
         this.mode.of(this.preview),
         followCaret,
         keymap.of([...writingKeys, ...searchKeymap, ...historyKeymap, ...defaultKeymap]),
         placeholder('开始写作…'),
         EditorView.updateListener.of((update) => {
+          if (
+            searchPanelOpen(update.state) &&
+            (update.selectionSet ||
+              update.docChanged ||
+              !searchPanelOpen(update.startState) ||
+              getSearchQuery(update.state) !== getSearchQuery(update.startState))
+          )
+            countMatches(update.view)
           if (update.docChanged) onChange(update.state.doc.toString())
           if (update.selectionSet || update.docChanged) onCursor()
         }),
       ],
     })
+    // CodeMirror commits on keyup/change. Pasting with the mouse, speech input
+    // and IME commits can change the text without a subsequent key release.
+    const commitSearch = (event: Event) => {
+      const field = event.target
+      if (!(field instanceof HTMLInputElement) || (event as InputEvent).isComposing) return
+      if (field.matches('.cm-search input[name=search],.cm-search input[name=replace]'))
+        field.dispatchEvent(new Event('change'))
+    }
+    this.view.dom.addEventListener('input', commitSearch)
+    this.view.dom.addEventListener('compositionend', commitSearch)
   }
 
   setSource(enabled: boolean) {
     if (enabled === this.source) return
+    if (enabled) closeCompletion(this.view)
     this.source = enabled
     this.view.dom.querySelector<HTMLInputElement>('.if-cell')?.blur()
     const source = [
@@ -149,6 +250,7 @@ export class Writer {
     ]
     this.view.dispatch({
       effects: [
+        this.options.reconfigure(this.editorOptions()),
         this.mode.reconfigure(enabled ? source : this.preview),
         EditorView.scrollIntoView(this.view.state.selection.main.head),
       ],
@@ -169,6 +271,7 @@ export class Writer {
   }
   destroy() {
     this.view.dom.querySelector<HTMLInputElement>('.if-cell')?.blur()
+    clearTimeout(matchCounters.get(this.view))
     this.view.destroy()
   }
 }

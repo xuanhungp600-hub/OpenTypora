@@ -28,18 +28,43 @@ export interface Entry {
   name: string
   path: string
   dir: boolean
+  changed: number
+  created: number
+  bytes: number
 }
 export interface Hit {
   path: string
   line: number
   excerpt: string
+  start: number
+  end: number
 }
 export const readImage = (src: string, path: string | null) => invoke<string>('read_image', { src, path })
 export const readDoc = (path: string) => invoke<Disk>('read_doc', { path })
-export const listDir = (path: string) => invoke<Entry[]>('list_dir', { path })
-export const listDocuments = (path: string) => invoke<string[]>('list_documents', { path })
-export const findAll = (path: string, query: string, caseSensitive: boolean) =>
-  invoke<Hit[]>('search_folder', { path, query, caseSensitive })
+export const listDir = (path: string, all = false, hidden = false) =>
+  invoke<Entry[]>('list_dir', { path, all, hidden })
+export const listDocuments = (path: string, all = false, hidden = false, exclude = '', order = 'name') =>
+  invoke<string[]>('list_documents', { path, all, hidden, exclude, order })
+export const findAll = (
+  path: string,
+  query: string,
+  caseSensitive: boolean,
+  regexp = false,
+  wholeWord = false,
+  hidden = false,
+  exclude = '',
+  markdownOnly = false,
+) =>
+  invoke<Hit[]>('search_folder', {
+    path,
+    query,
+    caseSensitive,
+    regexp,
+    wholeWord,
+    hidden,
+    exclude,
+    markdownOnly,
+  })
 export const filename = (p: string) => p.split(/[\\/]/).pop() || p
 export const folder = (p: string) => p.slice(0, Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1)
 export const saveAs = (name: string, defaultPath: string, extensions: string[]) =>

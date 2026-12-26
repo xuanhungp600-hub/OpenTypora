@@ -3,6 +3,7 @@ import { EditorView, type KeyBinding } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import { indentMore, indentLess, indentWithTab } from '@codemirror/commands'
 import { insertNewlineContinueMarkupCommand, deleteMarkupBackward } from '@codemirror/lang-markdown'
+import { defaultLanguage, fenceAt, insertInCode, rememberLanguage, assignDefault } from './code-tools'
 import { prefs } from './config'
 
 const continueList = insertNewlineContinueMarkupCommand({ nonTightLists: false })
@@ -44,13 +45,57 @@ const pairs = new Map(
 )
 const ends = new Set(pairs.values())
 export const writingInput = EditorView.inputHandler.of((view, from, to, char) => {
-  if (char.length !== 1 || !prefs.pairs || !inWriting(view)) return false
+  if (!inWriting(view)) return false
   const { state } = view
   const selected = state.selection.main
   if (selected.from !== from || selected.to !== to) return false
+  if (
+    /[`~]/.test(char) ||
+    (state.doc.lineAt(from).from === from && /^(?:`{3,}|~{3,})/.test(state.doc.lineAt(from).text))
+  ) {
+    const b = fenceAt(state, from)
+    if (b && insertInCode(view, b, from, to, char, false)) return true
+  }
+  if (char.length !== 1 || !(prefs.pairs || prefs.smartPairs || prefs.smartPunctuation)) return false
   const before = state.sliceDoc(Math.max(0, from - 1), from)
   const after = state.sliceDoc(to, Math.min(to + 1, state.doc.length))
   if (before === '\\') return false
+  if (
+    from === to &&
+    (prefs.smartPunctuation || prefs.smartPairs) &&
+    !fenceAt(state, from) &&
+    !ancestor(state, from, /^(?:InlineCode|BlockMath|InlineFormula|Link|Image|CodeBlock)$/)
+  ) {
+    if (prefs.smartPunctuation && !/^\s*(?:`{3,}|~{3,})/.test(state.doc.lineAt(from).text)) {
+      if (
+        char === '-' &&
+        before === '-' &&
+        state.doc.lineAt(from).from < from - 1 &&
+        /\S/.test(state.sliceDoc(from - 2, from - 1))
+      )
+        return change(view, from - 1, to, '—')
+      if (char === '"' || char === "'") {
+        const smart = char === '"' ? '“”' : '‘’'
+        if (after === smart[1]) return go(view, to + 1)
+        if (/[\p{L}\p{N}]/u.test(before)) return change(view, from, to, smart[1])
+        return change(view, from, to, smart, from + 1)
+      }
+    }
+    if (prefs.smartPairs && '*~`$^_'.includes(char)) {
+      const line = state.doc.lineAt(from),
+        prefix = line.text.slice(0, from - line.from)
+      if (char === '`' && /^ {0,3}`{2,}$/.test(prefix)) return false
+      if (after === char && before === char) {
+        if (char === '`' && prefix.trim() === '`') return go(view, to + 1)
+        if (char === '*' || char === '~' || char === '_') return change(view, from, to, char + char, from + 1)
+        return go(view, to + 1)
+      }
+      if (after === char) return go(view, to + 1)
+      if (!prefix.trim() && char !== '`' && char !== '$') return false
+      if (!before || /\s|\p{P}/u.test(before)) return change(view, from, to, char + char, from + 1)
+    }
+  }
+  if (!prefs.pairs) return false
   if (from === to && char === after && ends.has(char)) return go(view, to + 1)
   const close = pairs.get(char) ?? (from !== to && '*~`=$^_'.includes(char) ? char : undefined)
   if (!close) return false
@@ -125,6 +170,15 @@ function enter(view: EditorView) {
   const { from, to, empty } = state.selection.main
   const line = doc.lineAt(from)
   const block = blockAt(state, line)
+  if (
+    empty &&
+    from === line.from &&
+    block?.closed &&
+    block.start.number + 1 === line.number &&
+    block.end.number === line.number &&
+    fenceAt(state, from)
+  )
+    return change(view, from, to, '\n', from)
   const opening = empty && from === line.to && fenceStart.exec(line.text)
   if (
     opening &&
@@ -135,7 +189,11 @@ function enter(view: EditorView) {
     const next = line.number < doc.lines ? doc.line(line.number + 1) : null
     if (!next?.text.trim()) {
       const tail = '\n' + indent + (fence === '\\[' ? '\\]' : fence) + (next ? '' : '\n')
-      return change(view, from, to, '\n' + indent + tail, from + 1 + indent.length)
+      const lang = !opening[3].trim() && /^[`~]/.test(fence) ? defaultLanguage('typed') : ''
+      if (/^[`~]/.test(fence)) rememberLanguage(opening[3].trim().split(/\s+/)[0] || lang)
+      change(view, from, to, '\n' + indent + tail, from + 1 + indent.length)
+      assignDefault(view, lang, from)
+      return true
     }
   }
   if (block) {
@@ -157,7 +215,7 @@ function enter(view: EditorView) {
     // CodeMirror has not measured the previous edit yet.
     if (item && item[0] !== line.text) {
       const [, margin, marker, space] = item
-      const next = marker.replace(/^\d+/, (n) => String(Number(n) + 1))
+      const next = marker.replace(/^\d+/, (n) => (prefs.repeatOne ? '1' : String(Number(n) + 1)))
       const task = /\[[ xX]\]\s+$/.test(item[0]) ? '[ ] ' : ''
       return change(view, from, to, '\n' + margin + next + space + task)
     }
@@ -304,7 +362,7 @@ export function indent(view: EditorView, more: boolean) {
     const at = start.from + quoted + (quoted && prefix[quoted] === ' ' ? 1 : 0)
     // Use the parent's Markdown content column (three spaces after "1. ").
     const previous = start.number > 1 ? listPrefix.exec(state.doc.line(start.number - 1).text) : null
-    let width = previous ? previous[2].length + previous[3].length : 2
+    let width = prefs.alignList && previous ? previous[2].length + previous[3].length : prefs.listIndent
     if (!more) {
       for (let n = start.number - 1; n > 0; n--) {
         const parent = listPrefix.exec(state.doc.line(n).text)

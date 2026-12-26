@@ -1,4 +1,5 @@
-import MarkdownIt, { type Token, type StateBlock, type StateInline } from 'markdown-it'
+import { legacyFlow, legacySequence } from './legacy-diagrams'
+import MarkdownIt, { type Env, type Token, type StateBlock, type StateInline } from 'markdown-it'
 import footnote from 'markdown-it-footnote'
 import sub from 'markdown-it-sub'
 import sup from 'markdown-it-sup'
@@ -7,24 +8,25 @@ import deflist from 'markdown-it-deflist'
 import abbr from 'markdown-it-abbr'
 import { full as emoji } from 'markdown-it-emoji'
 import DOMPurify from 'dompurify'
-import hljs from 'highlight.js/lib/common'
-import powershell from 'highlight.js/lib/languages/powershell'
-import toml from 'highlight.js/lib/languages/ini'
-import dart from 'highlight.js/lib/languages/dart'
-import kotlin from 'highlight.js/lib/languages/kotlin'
-import latex from 'highlight.js/lib/languages/latex'
-import lua from 'highlight.js/lib/languages/lua'
-import scala from 'highlight.js/lib/languages/scala'
-import vue from 'highlight.js/lib/languages/xml'
+import { highlightCode, numberedCode, validLanguage } from './code-languages'
 import katex from 'katex'
+import 'katex/contrib/mhchem'
+import { completeFormula, clearFormulaCache, restoreMathLabels } from './math-compat'
+import { indexEquations, prepareEquation, type EquationIndex, type EquationContext } from './equations'
 import { readImage } from './bridge'
+import { blockStart, endOfBlock, safeBlock, localMedia, type MediaMode } from './local-embeds'
 import { prefs } from './config'
 import 'katex/dist/katex.min.css'
 import './render.css'
 
-for (const [name, lang] of Object.entries({ powershell, toml, dart, kotlin, latex, lua, scala, vue })) {
-  if (!hljs.getLanguage(name)) hljs.registerLanguage(name, lang)
+// This is the same per-render environment populated by the metadata rule.
+// markdown-it also allows renderer rules to be called without parsing a document.
+declare module 'markdown-it' {
+  interface Env {
+    equations?: EquationContext
+  }
 }
+
 const md = new MarkdownIt({
   html: false,
   linkify: true,
@@ -40,7 +42,7 @@ const md = new MarkdownIt({
   .use(mark)
 const escape = md.utils.escapeHtml
 
-export type Heading = { text: string; level: number; id: string; line: number }
+export type Heading = { text: string; level: number; id: string; line: number; legacyId?: string }
 
 function label(tokens: Token[] | null): string {
   return (tokens || [])
@@ -53,32 +55,58 @@ function label(tokens: Token[] | null): string {
     .trim()
 }
 
-function indexHeadings(tokens: Token[]): Heading[] {
-  const result: Heading[] = []
+function headingIds() {
   const used = new Set<string>()
   const next = new Map<string, number>()
-  tokens.forEach((t, i) => {
-    if (t.type !== 'heading_open') return
-    const text = label(tokens[i + 1]?.children)
-    const base =
-      text
-        .normalize('NFC')
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '')
-        .replace(/\s+/g, '-') || 'section'
-    let id = base
+  return (title: string) => {
+    const base = title.replace(/[^\p{L}\p{N}\p{M}\s_-]/gu, '').replace(/\s+/g, '-') || 'section'
+    let id = /^ink-eq-\d+$/.test(base) ? base + '-heading' : base
     let suffix = next.get(base) ?? 1
     while (used.has(id)) id = base + '-' + suffix++
     next.set(base, suffix)
     used.add(id)
+    return id
+  }
+}
+
+function indexHeadings(tokens: Token[]): Heading[] {
+  const result: Heading[] = []
+  const canonical = headingIds()
+  // Track the old numbering independently. Removing dashes used to merge
+  // several different titles, which also affected later duplicate suffixes.
+  const legacy = headingIds()
+  const aliases: [Heading, Token, string][] = []
+  tokens.forEach((t, i) => {
+    if (t.type !== 'heading_open') return
+    const text = label(tokens[i + 1]?.children)
+    const normalized = text.normalize('NFC').toLowerCase()
+    const id = canonical(normalized.replace(/–/g, '--').replace(/—/g, '---'))
+    const old = legacy(normalized)
     t.attrSet('id', id)
-    result.push({ text, level: Number(t.tag.slice(1)), id, line: (t.map?.[0] ?? 0) + 1 })
+    const entry = { text, level: Number(t.tag.slice(1)), id, line: (t.map?.[0] ?? 0) + 1 }
+    result.push(entry)
+    if (old !== id) aliases.push([entry, t, old])
   })
+  if (aliases.length) {
+    const ids = new Set(result.map((h) => h.id))
+    for (const [entry, t, old] of aliases) {
+      if (ids.has(old)) continue
+      entry.legacyId = old
+      t.meta = { ...t.meta, legacyId: old }
+    }
+  }
   return result
+}
+
+export function headingById(markdown: string, id: string) {
+  const target = id.normalize('NFC')
+  const all = headings(markdown)
+  return all.find((h) => h.id === target || h.legacyId === target)
 }
 
 export function headings(markdown: string): Heading[] {
   const env: { outline?: Heading[] } = {}
+  md.options.linkify = prefs.autoLinks
   md.parse(markdown, env)
   return env.outline || []
 }
@@ -97,12 +125,28 @@ function specialBlock(s: StateBlock, start: number, end: number, silent: boolean
     s.line = start + 1
     return true
   }
-  if (/^<!--\s*pagebreak\s*-->$/i.test(line)) {
+  if (
+    /^(?:<!--\s*pagebreak\s*-->|<div\s+style=["']\s*page-break-(?:after|before)\s*:\s*always;?\s*["']\s*><\/div>)$/i.test(
+      line,
+    )
+  ) {
     if (silent) return true
     const tok = s.push('page_break', 'div', 0)
     tok.map = [start, start + 1]
     s.line = start + 1
     return true
+  }
+  if (blockStart.test(line)) {
+    const i = endOfBlock(start, end, (n) => lineText(s, n))
+    if (i >= 0) {
+      if (silent) return true
+      const tok = s.push('safe_html_block', '', 0)
+      tok.block = true
+      tok.map = [start, i + 1]
+      tok.content = s.getLines(start, i + 1, s.blkIndent, false)
+      s.line = i + 1
+      return true
+    }
   }
   const front = start === 0 && s.parentType === 'root' && line === '---'
   if (!front && !line.startsWith('$$') && !line.startsWith('\\[')) return false
@@ -129,7 +173,7 @@ function specialBlock(s: StateBlock, start: number, end: number, silent: boolean
         .getLines(start, last + 1, s.blkIndent, false)
         .trim()
         .slice(2, -2)
-        .trim()
+        .replace(/^[ \t]*\n|\n[ \t]*$/g, '')
   s.line = last + 1
   return true
 }
@@ -141,9 +185,11 @@ function mathInline(s: StateInline, silent: boolean) {
   const paren = src.startsWith('\\(', pos)
   const pair = src.startsWith('$$', pos)
   if (!paren && src[pos] !== '$') return false
+  if (!paren && !pair && !prefs.inlineMath) return false
+  const strict = !paren && (pair || !prefs.legacyMath)
   const close = paren ? '\\)' : pair ? '$$' : '$'
   const begin = pos + close.length
-  if (begin >= posMax || (!paren && /\s/.test(src[begin]))) return false
+  if (begin >= posMax || (strict && /\s/.test(src[begin]))) return false
   let tail = begin
   for (;;) {
     tail = src.indexOf(close, tail)
@@ -154,7 +200,7 @@ function mathInline(s: StateInline, silent: boolean) {
     tail += close.length
   }
   const after = tail + close.length
-  if (tail === begin || (!paren && (/\s/.test(src[tail - 1]) || /\d/.test(src[after] || '')))) return false
+  if (tail === begin || (strict && (/\s/.test(src[tail - 1]) || /\d/.test(src[after] || '')))) return false
   if (!silent) s.push('math_inline', 'span', 0).content = src.slice(begin, tail)
   s.pos = after
   return true
@@ -186,6 +232,13 @@ function imageTag(s: StateInline, silent: boolean) {
 }
 
 function formattingTag(s: StateInline, silent: boolean) {
+  if (s.src.startsWith('<!--', s.pos)) {
+    const stop = s.src.indexOf('-->', s.pos + 4)
+    if (stop >= 0) {
+      s.pos = stop + 3
+      return true
+    }
+  }
   if (s.src[s.pos] !== '<') return false
   if (imageTag(s, silent)) return true
   const match =
@@ -198,8 +251,29 @@ function formattingTag(s: StateInline, silent: boolean) {
   return true
 }
 
-function math(tex: string, display: boolean): string {
-  const tag = display ? 'div' : 'span'
+function math(source: string, display: boolean, context?: EquationContext): string {
+  const { tex, target, unresolved, line, numbers } = prepareEquation(source, display, context)
+  const tag = display ? 'div' : target ? 'a' : 'span'
+  const wrap = (body: string, pending = false) =>
+    '<' +
+    tag +
+    ' class="math math-' +
+    (display ? 'display' : 'inline') +
+    (pending ? ' math-pending' : '') +
+    (unresolved ? ' math-unresolved' : '') +
+    '"' +
+    (target ? ' href="#ink-eq-' + target + '" data-equation-link="' + target + '"' : '') +
+    (line ? ' id="ink-eq-' + line + '" data-equation="' + escape(numbers) + '"' : '') +
+    (unresolved ? ' title="公式引用尚未定义、标签重复或未编号"' : '') +
+    (tex !== source ? ' data-typeset="' + escape(tex) + '"' : '') +
+    ' data-tex="' +
+    escape(source) +
+    '">' +
+    body +
+    '</' +
+    tag +
+    '>'
+  if (prefs.mathEngine === 'mathjax') return wrap(escape(source), true)
   try {
     const inner = katex.renderToString(tex, {
       displayMode: display,
@@ -210,40 +284,46 @@ function math(tex: string, display: boolean): string {
       strict: 'ignore',
       output: 'htmlAndMathml',
     })
-    return (
-      '<' +
-      tag +
-      ' class="math math-' +
-      (display ? 'display' : 'inline') +
-      '" data-tex="' +
-      escape(tex) +
-      '">' +
-      inner +
-      '</' +
-      tag +
-      '>'
+    return wrap(
+      tex === source
+        ? inner
+        : inner.replace(
+            /(<annotation\b[^>]*>)[\s\S]*?<\/annotation>/,
+            (_, start) => start + escape(source) + '</annotation>',
+          ),
     )
   } catch (error) {
-    return '<code class="math-error" title="' + escape(String(error)) + '">' + escape(tex) + '</code>'
+    if (prefs.mathEngine === 'katex')
+      return '<code class="math-error" title="' + escape(String(error)) + '">' + escape(source) + '</code>'
+    return wrap(escape(source), true)
   }
 }
 
-function code(source: string, lang: string) {
-  const language = /^[a-z0-9_+#.-]{1,40}$/i.test(lang) ? lang.toLowerCase() : ''
-  if (language === 'mermaid') {
-    return '<figure class="diagram"><pre>' + escape(source.trim()) + '</pre></figure>\n'
+function code(source: string, lang: string, context?: EquationContext) {
+  const language = validLanguage(lang) ? lang.toLowerCase() : ''
+  if (['mermaid', 'sequence', 'flow', 'flowchart', 'js-sequence-diagrams'].includes(language)) {
+    return (
+      '<figure class="diagram" data-diagram="' +
+      language +
+      '"><pre>' +
+      escape(source.trim()) +
+      '</pre></figure>\n'
+    )
   }
-  if (language === 'math' || language === 'katex') return math(source, true)
-  let inner = escape(source)
-  if (language && hljs.getLanguage(language) && source.length < 200000) {
-    try {
-      inner = hljs.highlight(source, { language, ignoreIllegals: true }).value
-    } catch {
-      /* retain plain source */
-    }
-  }
+  // markdown-it includes the separator before the closing fence in content.
+  // Keep user-entered whitespace, but don't add a newline to copied TeX.
+  if (language === 'math' || language === 'katex') return math(source.replace(/\n$/, ''), true, context)
+  let inner = highlightCode(source, language) ?? escape(source)
+  if (prefs.codeNumbers) inner = numberedCode(inner)
   return (
-    '<pre class="code-block" data-lang="' +
+    '<pre class="code-block' +
+    (prefs.codeWrap ? ' code-wrap' : '') +
+    (prefs.codeNumbers ? ' numbered' : '') +
+    '" data-code-scheme="' +
+    (['ink', 'paper', 'mono'].includes(prefs.codeScheme) ? prefs.codeScheme : 'auto') +
+    '" style="tab-size:' +
+    prefs.codeIndent +
+    '" data-lang="' +
     language +
     '"><code class="hljs language-' +
     language +
@@ -261,8 +341,35 @@ md.inline.ruler.before('html_inline', 'formatting_tag', formattingTag)
 md.core.ruler.push('metadata', (state) => {
   const { tokens } = state
   state.env.outline = indexHeadings(tokens)
+  state.env.equations ??= { index: indexEquations(tokens, prefs.equationNumbers, prefs.mathBreaks), line: 1 }
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]
+    if (
+      t.type === 'blockquote_open' &&
+      tokens[i + 1]?.type === 'paragraph_open' &&
+      tokens[i + 2]?.type === 'inline'
+    ) {
+      const parts = tokens[i + 2].children
+      const head = parts?.[0]
+      const found =
+        head?.type === 'text' && /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*/i.exec(head.content)
+      if (parts && head && found) {
+        const kind = found[1].toLowerCase()
+        const names: Record<string, string> = {
+          note: '备注',
+          tip: '提示',
+          important: '重要',
+          warning: '警告',
+          caution: '注意',
+        }
+        t.attrJoin('class', 'ink-alert alert-' + kind)
+        head.content = head.content.slice(found[0].length)
+        if (!head.content && parts[1]?.type === 'softbreak') parts.splice(1, 1)
+        const title = new state.Token('html_inline', '', 0)
+        title.content = '<strong class="alert-title">' + names[kind] + '</strong>'
+        parts.unshift(title)
+      }
+    }
     if (t.map && t.block && !t.hidden && t.nesting === 1) t.attrSet('data-line', String(t.map[0] + 1))
     if (
       t.type !== 'inline' ||
@@ -284,16 +391,44 @@ md.core.ruler.push('metadata', (state) => {
 })
 
 const rules = md.renderer.rules
+rules.heading_open = (tokens, i, options, _env, renderer) => {
+  const old = tokens[i].meta?.legacyId
+  const start = renderer.renderToken(tokens, i, options)
+  return typeof old === 'string' ? start + '<span id="' + escape(old) + '" aria-hidden="true"></span>' : start
+}
 rules.softbreak = () => (prefs.exportBreaks ? '<br>\n' : '\n')
-rules.math_display = (ts, i) => mappedBlock(math(ts[i].content, true), ts[i]) + '\n'
-rules.math_inline = (ts, i) => math(ts[i].content, false)
+function atEquation(t: Token, env?: Env): EquationContext | undefined {
+  const context = env?.equations
+  if (!context) return
+  return { index: context.index, line: context.line + (t.map?.[0] ?? 0) }
+}
+rules.math_display = (ts, i, _opts, env) =>
+  mappedBlock(math(ts[i].content, true, atEquation(ts[i], env)), ts[i]) + '\n'
+rules.math_inline = (ts, i, _opts, env) => math(ts[i].content, false, env?.equations)
 rules.frontmatter = (ts, i) => '<pre class="frontmatter">' + escape(ts[i].content) + '</pre>\n'
 rules.page_break = () => '<div class="page-break"></div>\n'
 const mappedBlock = (html: string, token: Token) =>
   token.map
     ? html.replace(/^<(\w+)/, (_, tag) => '<' + tag + ' data-line="' + (token.map![0] + 1) + '"')
     : html
-rules.fence = (ts, i) => mappedBlock(code(ts[i].content, ts[i].info.trim().split(/\s+/)[0]), ts[i])
+rules.safe_html_block = (tokens, i, _options, env) => {
+  const t = tokens[i],
+    depth = Number(env?.htmlDepth || 0)
+  const html =
+    depth < 6
+      ? safeBlock(t.content, (body) =>
+          md
+            .render(body, {
+              htmlDepth: depth + 1,
+              references: env?.references ? { ...env.references } : undefined,
+            })
+            .replace(/ data-line="\d+"/g, ''),
+        )
+      : ''
+  return mappedBlock(html || '<pre>' + escape(t.content) + '</pre>', t) + '\n'
+}
+rules.fence = (ts, i, _opts, env) =>
+  mappedBlock(code(ts[i].content, ts[i].info.trim().split(/\s+/)[0], atEquation(ts[i], env)), ts[i])
 rules.code_block = (ts, i) => code(ts[i].content, '')
 rules.image = (ts, i) => {
   const t = ts[i]
@@ -335,18 +470,88 @@ rules.toc = (_ts, _i, _options, env) => {
   return '<nav class="toc" aria-label="目录">' + (items || '暂无标题') + '</nav>\n'
 }
 
+// The default attribute normalizer trims surrounding spaces, even on inert
+// data attributes. Preserve only TeX input. Leave the normal checks in place.
+const markdownCleaner = DOMPurify(window)
+markdownCleaner.addHook('uponSanitizeAttribute', (node, attribute) => {
+  if (attribute.attrName === 'data-tex' || attribute.attrName === 'data-typeset')
+    attribute.attrValue = node.getAttribute(attribute.attrName) ?? attribute.attrValue
+})
 function clean(markup: string): string {
-  return DOMPurify.sanitize(markup, {
+  return markdownCleaner.sanitize(markup, {
     ADD_TAGS: ['annotation', 'menclose', 'mpadded', 'mspace', 'semantics'],
     ADD_ATTR: ['encoding', 'mathvariant', 'stretchy', 'viewBox', 'preserveAspectRatio'],
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'body', 'base'],
   })
 }
-export function render(markdown: string, fullDocument?: string): string {
-  return clean(md.render(markdown, fullDocument === undefined ? {} : { fullOutline: headings(fullDocument) }))
+const equationCache = new WeakMap<object, { mode: string; index: EquationIndex }>()
+// Resolve off-screen labels once per immutable CodeMirror document. Keep
+// long documents on the viewport path. Full preview/export has no such limit.
+export function documentEquations(
+  doc: { length: number; toString(): string },
+  line: number,
+  source: string,
+  display: boolean,
+): EquationContext | undefined {
+  if (
+    !(
+      display &&
+      (prefs.equationNumbers !== 'none' || (prefs.mathBreaks && /\\\\|\\newline\b/.test(source)))
+    ) &&
+    !/\\(?:eqref|ref|label|tag|begin|notag|nonumber)\b/.test(source)
+  )
+    return
+  if (doc.length > 150000) return { index: { blocks: new Map(), labels: new Map() }, line }
+  let entry = equationCache.get(doc)
+  const mode = [prefs.equationNumbers, prefs.inlineMath, prefs.legacyMath, prefs.mathBreaks].join(':')
+  if (!entry || entry.mode !== mode) {
+    const env: Env = {}
+    md.parse(doc.toString(), env)
+    if (!env.equations) return
+    entry = { mode, index: env.equations.index }
+    equationCache.set(doc, entry)
+  }
+  return { index: entry.index, line }
 }
-export function renderInline(markdown: string): string {
-  return clean(md.renderInline(markdown))
+export function render(
+  markdown: string,
+  fullDocument?: string,
+  refs?: Definitions,
+  equations?: EquationContext,
+): string {
+  md.options.linkify = prefs.autoLinks
+  // Rendering a fragment must never mutate cached definitions in the host document.
+  const env = {
+    equations,
+    fullOutline: fullDocument === undefined ? undefined : headings(fullDocument),
+    references: refs ? Object.assign(Object.create(null), refs) : undefined,
+  }
+  return clean(md.render(markdown, env))
+}
+type Reference = { href: string; title: string }
+export type Definitions = Record<string, Reference>
+const references = new WeakMap<{ length: number; toString(): string }, Definitions>()
+// Resolve reference links against the real document, including escaped
+// destinations, normalized labels and definitions after the current line.
+export function documentReferences(doc: { length: number; toString(): string }, text?: string) {
+  if (doc.length > 150000) return
+  const m = text === undefined ? null : /^!?\[(.*?)\](?:\[([^\]]*)\])?$/.exec(text)
+  if (text !== undefined && !m) return
+  let refs = references.get(doc)
+  if (!refs) {
+    const source = doc.toString()
+    const env: { references?: Definitions } = {}
+    if (/^ {0,3}\[[^\]\n]+\]:/m.test(source)) md.parse(source, env)
+    refs = env.references ?? (Object.create(null) as Definitions)
+    references.set(doc, refs)
+  }
+  if (!m) return Object.keys(refs).length ? refs : undefined
+  const key = md.utils.normalizeReference(m[2] || m[1])
+  return Object.hasOwn(refs, key) ? refs : undefined
+}
+export function renderInline(markdown: string, refs?: Definitions, equations?: EquationContext): string {
+  md.options.linkify = prefs.autoLinks
+  return clean(md.renderInline(markdown, { references: refs, equations }))
 }
 
 const rasterData = /^data:image\/(?:png|jpeg|jpg|gif|webp|bmp|avif);base64,[a-zA-Z0-9+/=\r\n]+$/i
@@ -385,15 +590,27 @@ const createRenderer = async () => {
   renderer.initialize({
     startOnLoad: false,
     securityLevel: 'strict',
-    theme: 'neutral',
+    theme: prefs.diagramTheme as 'neutral' | 'default' | 'dark' | 'forest',
     fontFamily: 'Segoe UI, Microsoft YaHei, sans-serif',
     maxTextSize: 50000,
   })
   return renderer
 }
+let lastTheme = ''
+export let renderEpoch = 0
+export function resetDiagrams() {
+  renderEpoch++
+  clearFormulaCache()
+  diagrams.clear()
+  mermaid = undefined
+}
 let mermaid: ReturnType<typeof createRenderer> | undefined
 async function drawDiagram(source: string) {
   if (source.length > 50000) throw new Error('图表超过 50,000 字符')
+  if (lastTheme !== prefs.diagramTheme) {
+    mermaid = undefined
+    lastTheme = prefs.diagramTheme
+  }
   mermaid ??= createRenderer()
   const { svg, width } = await (await mermaid).render('ink' + ++sequence, source)
   const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
@@ -404,12 +621,21 @@ async function loadDiagram(figure: HTMLElement) {
   const pre = figure.querySelector('pre')
   if (!pre) return
   const source = pre.textContent || ''
+  figure.dataset.source = source
+  const language = figure.dataset.diagram || 'mermaid'
+  const key = JSON.stringify([prefs.diagramTheme, language, source])
   try {
-    let request = diagrams.get(source)
+    let request = diagrams.get(key)
     if (!request) {
-      request = drawDiagram(source)
+      if (source.length > 50000) throw Error('图表超过 50,000 字符')
+      const converted = language.startsWith('flow')
+        ? legacyFlow(source)
+        : language.includes('sequence')
+          ? legacySequence(source)
+          : source
+      request = drawDiagram(converted)
       if (diagrams.size >= 16) diagrams.delete(diagrams.keys().next().value!)
-      diagrams.set(source, request)
+      diagrams.set(key, request)
     }
     const { url, width } = await request
     const img = new Image()
@@ -419,15 +645,22 @@ async function loadDiagram(figure: HTMLElement) {
     await img.decode()
     figure.replaceChildren(img)
   } catch (error) {
-    diagrams.delete(source)
+    diagrams.delete(key)
     const msg = document.createElement('figcaption')
-    msg.textContent = 'Mermaid · ' + String(error).slice(0, 260)
+    msg.textContent = language + ' · ' + String(error).slice(0, 260)
     figure.replaceChildren(pre, msg)
   }
 }
 
-export async function enhance(root: HTMLElement, path: string | null): Promise<void> {
+export async function enhance(
+  root: HTMLElement,
+  path: string | null,
+  media: MediaMode = 'interactive',
+): Promise<void> {
+  restoreMathLabels(root)
+  await localMedia(root, path, media)
   const queue = [
+    ...Array.from(root.querySelectorAll<HTMLElement>('.math-pending'), (n) => () => completeFormula(n)),
     ...Array.from(
       root.querySelectorAll<HTMLImageElement>('img[data-image]'),
       (img) => () => loadImage(img, path),

@@ -1,5 +1,7 @@
 import {
   FolderOpen,
+  Pin,
+  LocateFixed,
   FilePlus2,
   FileText,
   Folder,
@@ -71,6 +73,8 @@ import {
 
 const icons: Record<string, IconNode> = {
   folder: FolderOpen,
+  pinFolder: Pin,
+  jumpSelection: LocateFixed,
   new: FilePlus2,
   open: FileText,
   dir: Folder,
@@ -142,8 +146,8 @@ const icons: Record<string, IconNode> = {
 }
 export const $ = <T extends HTMLElement = HTMLElement>(s: string, root: ParentNode = document) =>
   root.querySelector(s) as T
-export const $$ = (s: string, root: ParentNode = document) =>
-  Array.from(root.querySelectorAll<HTMLElement>(s))
+export const $$ = <T extends HTMLElement = HTMLElement>(s: string, root: ParentNode = document) =>
+  Array.from(root.querySelectorAll<T>(s))
 export function esc(s: string | number) {
   return String(s)
     .replace(/&/g, '&amp;')
@@ -206,7 +210,12 @@ document.addEventListener('pointerdown', (e) => {
 })
 window.addEventListener('blur', hidePopup)
 window.addEventListener('resize', hidePopup)
-export function panel(title: string, html: string, actions: string[][] = [], wide = false): Promise<string> {
+export function panel(
+  title: string,
+  html: string,
+  actions: string[][] = [],
+  wide = false,
+): Promise<string> {
   hidePopup()
   if (dialog.open) dialog.close('')
   dialog.className = wide ? 'wide' : ''

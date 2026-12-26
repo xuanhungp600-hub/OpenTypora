@@ -2,7 +2,7 @@
   "identifier": "desktop",
   "description": "Main window desktop actions",
   "windows": [
-    "main"
+    "main", "aux-*"
   ],
   "permissions": [
     "core:default",
@@ -12,6 +12,7 @@
     "core:window:allow-close",
     "core:window:allow-destroy",
     "core:window:allow-set-title",
+    "core:window:allow-set-always-on-top",
     "core:window:allow-set-fullscreen",
     "core:window:allow-is-fullscreen",
     "core:window:allow-is-maximized",

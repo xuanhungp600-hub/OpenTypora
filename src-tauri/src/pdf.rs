@@ -1,10 +1,34 @@
 //! Use WebView2's local print pipeline with the same fonts as the editor.
 use std::{path::PathBuf, time::Duration};
-use webview2_com::{Microsoft::Web::WebView2::Win32::ICoreWebView2_7, PrintToPdfCompletedHandler};
+use webview2_com::{
+    Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Environment6, ICoreWebView2_7, COREWEBVIEW2_PRINT_ORIENTATION_LANDSCAPE,
+        COREWEBVIEW2_PRINT_ORIENTATION_PORTRAIT,
+    },
+    PrintToPdfCompletedHandler,
+};
 use windows::core::{Interface, HSTRING};
 
 #[tauri::command]
-pub async fn print_pdf(window: tauri::WebviewWindow, path: String) -> Result<(), String> {
+pub async fn print_pdf(
+    window: tauri::WebviewWindow,
+    path: String,
+    paper: Option<String>,
+    landscape: Option<bool>,
+    margins: Option<String>,
+) -> Result<(), String> {
+    // WebView2 otherwise uses 8.5 x 11 inches and rescales the CSS page box.
+    let (width, height) = match paper.as_deref() {
+        Some("A5") => (148.0 / 25.4, 210.0 / 25.4),
+        Some("Letter") => (8.5, 11.0),
+        Some("Legal") => (8.5, 14.0),
+        _ => (210.0 / 25.4, 297.0 / 25.4),
+    };
+    let (side, bottom) = match margins.as_deref() {
+        Some("narrow") => (10.0, 10.0),
+        Some("wide") => (27.0, 27.0),
+        _ => (20.0, 22.0),
+    };
     let dest = PathBuf::from(path);
     if !dest.is_absolute()
         || !dest
@@ -44,7 +68,26 @@ pub async fn print_pdf(window: tauri::WebviewWindow, path: String) -> Result<(),
                     .controller()
                     .CoreWebView2()
                     .and_then(|wv| wv.cast::<ICoreWebView2_7>())
-                    .and_then(|pdf| pdf.PrintToPdf(&out_file, None, &handler))
+                    .and_then(|pdf| {
+                        let settings = platform
+                            .environment()
+                            .cast::<ICoreWebView2Environment6>()?
+                            .CreatePrintSettings()?;
+                        settings.SetPageWidth(width)?;
+                        settings.SetPageHeight(height)?;
+                        settings.SetOrientation(if landscape.unwrap_or(false) {
+                            COREWEBVIEW2_PRINT_ORIENTATION_LANDSCAPE
+                        } else {
+                            COREWEBVIEW2_PRINT_ORIENTATION_PORTRAIT
+                        })?;
+                        settings.SetMarginTop(side / 25.4)?;
+                        settings.SetMarginLeft(side / 25.4)?;
+                        settings.SetMarginRight(side / 25.4)?;
+                        settings.SetMarginBottom(bottom / 25.4)?;
+                        settings.SetShouldPrintBackgrounds(true)?;
+                        settings.SetShouldPrintHeaderAndFooter(false)?;
+                        pdf.PrintToPdf(&out_file, &settings, &handler)
+                    })
             };
             if let Err(error) = start {
                 if let Some(tx) = sender.lock().unwrap().take() {

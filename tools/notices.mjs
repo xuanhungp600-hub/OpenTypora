@@ -12,7 +12,9 @@ const crates = readdirSync(registry).filter(n => n.startsWith('index.crates.io-'
 const read = p => readFileSync(p, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
 const json = p => JSON.parse(read(p))
 const lock = json(join(root, 'package-lock.json'))
-const cargo = read(join(root, 'src-tauri', 'Cargo.lock'))
+const cargo = ['Cargo.lock', 'installer/Cargo.lock']
+  .map(p => read(join(root, 'src-tauri', p))).join('\n')
+const cargoVersions = new Set()
 const packages = []
 const missing = []
 const notices = new Map()
@@ -72,10 +74,13 @@ for (const entry of cargo.split('[[package]]').slice(1)) {
   const name = field(entry, 'name')
   const version = field(entry, 'version')
   const source = field(entry, 'source')
-  if (!source && name === lock.name) continue
+  if (!source && (name === lock.name || name === 'inkfold-maintenance')) continue
   if (!name || !version || !source?.endsWith('/rust-lang/crates.io-index')) {
     throw Error('Review non-registry dependency ' + name)
   }
+  const id = name + '@' + version
+  if (cargoVersions.has(id)) continue
+  cargoVersions.add(id)
   const dir = crates.map(c => join(registry, c, name + '-' + version)).find(p => existsSync(p))
   const manifest = dir ? read(join(dir, 'Cargo.toml')) : ''
   record({
@@ -92,6 +97,7 @@ const byName = name => packages.find(p => p.name === name)
 for (const pkg of exceptions) {
   const sibling = pkg.name === 'alloc-stdlib' ? byName('alloc-no-stdlib')
     : pkg.name === '@tauri-apps/plugin-dialog' ? byName('tauri-plugin-dialog')
+    : ['@mathjax/mathjax-newcm-font','@mathjax/mathjax-mhchem-font-extension','@mathjax/mathjax-bboldx-font-extension'].includes(pkg.name) ? byName('@mathjax/src')
     : pkg.name === 'tauri-plugin' ? byName('tauri')
     : pkg.name === 'selectors' ? byName('cssparser')
     : null
@@ -230,7 +236,7 @@ const output = [
   'InkFold project code is distributed under the MIT license in LICENSE.',
   'Third-party packages and assets retain their own terms. License expressions',
   'below are recorded as declared by the packages. This inventory includes',
-  'installed production npm entries and locally unpacked crates in Cargo.lock,',
+  'installed production npm entries and locally unpacked crates in both app and installer Cargo.lock files,',
   'including build tools and possible target-specific dependencies. Inclusion',
   'does not establish that a package is linked into the Windows executable.',
   '',

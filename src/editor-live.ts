@@ -9,8 +9,14 @@ import {
 } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import type { MarkdownConfig } from '@lezer/markdown'
-import { Fragment, TableGrid, TaskBox, NoteMark } from './editor-widgets'
+import { Fragment, TableGrid, TaskBox, NoteMark, FencePreview } from './editor-widgets'
+import { fitsTable } from './editor-table'
+import { codeParser, highlightCode } from './code-languages'
+import { codeBounds, CodeActions } from './code-tools'
+import { prefs } from './config'
 import { formulaPreview } from './live-formula'
+import { blockStart, endOfBlock } from './local-embeds'
+import { documentReferences, documentEquations, type Definitions } from './render'
 
 const underline = { resolve: 'Underline' }
 const mathOpener = /^(?:\$\$|\\\[)[ \t]*$/
@@ -72,18 +78,20 @@ export const extraSyntax: MarkdownConfig = {
               ? '\\]'
               : pair === '$$' || pair === '=='
                 ? pair
-                : next === 36
+                : next === 36 && prefs.inlineMath
                   ? '$'
                   : ''
         if (!end) return -1
         const start = pos + end.length
-        if (end === '$' && /\s/.test(cx.slice(start, start + 1))) return -1
+        if (end === '$' && !prefs.legacyMath && /\s/.test(cx.slice(start, start + 1))) return -1
         let i = start
         while (i < cx.end && i - start < 65536) {
           if (cx.slice(i, i + end.length) === end) {
             if (
               i === start ||
-              (end === '$' && (/\s/.test(cx.slice(i - 1, i)) || /\d/.test(cx.slice(i + 1, i + 2))))
+              (end === '$' &&
+                !prefs.legacyMath &&
+                (/\s/.test(cx.slice(i - 1, i)) || /\d/.test(cx.slice(i + 1, i + 2))))
             )
               return -1
             return cx.addElement(cx.elt(end === '==' ? 'TextMark' : 'InlineFormula', pos, i + end.length))
@@ -239,6 +247,36 @@ function notes(state: EditorState) {
   return marks
 }
 
+// Unmounted languages use the same escaped token stream as preview. Never
+// project tokens onto changed text, nor let markup replace editable source.
+const fallbackTokens = new WeakMap<object, Map<number, Range<Decoration>[]>>()
+function activeTokens(state: EditorState, from: number, to: number, lang: string) {
+  if (!lang || to - from > 50000 || codeParser(lang)) return []
+  let cache = fallbackTokens.get(state.doc)
+  if (!cache) fallbackTokens.set(state.doc, (cache = new Map()))
+  const found = cache.get(from)
+  if (found) return found
+  const tokens: Range<Decoration>[] = []
+  const source = state.sliceDoc(from, to)
+  const html = highlightCode(source, lang)
+  if (html) {
+    const template = document.createElement('template')
+    template.innerHTML = html
+    if (template.content.textContent === source) {
+      let index = from
+      const tree = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT)
+      for (let node = tree.nextNode(); node; node = tree.nextNode()) {
+        const next = index + (node.textContent?.length || 0)
+        const cls = node.parentElement?.className
+        if (next > index && cls && /^hljs-[a-z_ -]+$/i.test(cls))
+          tokens.push(Decoration.mark({ class: 'ink-token ' + cls }).range(index, next))
+        index = next
+      }
+    }
+  }
+  cache.set(from, tokens)
+  return tokens
+}
 function build(state: EditorState, path: string | null): DecorationSet {
   const result: Range<Decoration>[] = []
   const { doc, selection } = state
@@ -253,13 +291,17 @@ function build(state: EditorState, path: string | null): DecorationSet {
   const mask = (from: number, to: number) => {
     if (from < to) result.push(hiddenSyntax.range(from, to))
   }
-  const show = (from: number, to: number, block: boolean, context?: string) => {
+  const show = (from: number, to: number, block: boolean, context?: string, refs?: Definitions) => {
     const text = state.sliceDoc(from, to)
+    const equations = /^(?:\$|\\[([]| {0,3}(?:`{3,}|~{3,})[ \t]*(?:math|katex)\b)/i.test(text)
+      ? documentEquations(doc, doc.lineAt(from).number, text, block)
+      : undefined
     result.push(
-      Decoration.replace({ widget: new Fragment(text, block, path, context), block, inclusive: false }).range(
-        from,
-        to,
-      ),
+      Decoration.replace({
+        widget: new Fragment(text, block, path, context, refs, equations),
+        block,
+        inclusive: false,
+      }).range(from, to),
     )
   }
   const span = doc.length < threshold ? { from: 0, to: doc.length } : state.field(windowBand)
@@ -292,17 +334,56 @@ function build(state: EditorState, path: string | null): DecorationSet {
       }
     }
   }
+  // CommonMark HTMLBlock stops at the first blank line. For complete, bounded
+  // fragments (notably <details>), coalesce the remaining sibling nodes here.
+  const htmlRanges: { from: number; to: number }[] = []
+  let covered = -1
+  syntaxTree(state).iterate({
+    from: Math.min(span.from, doc.length),
+    to: Math.min(span.to, doc.length),
+    enter(ref) {
+      if (ref.name === 'Document') return
+      if (ref.from >= frontEnd && ref.from > covered && ref.name === 'HTMLBlock') {
+        const line = doc.lineAt(ref.from)
+        if (line.from === ref.from && blockStart.test(line.text)) {
+          const n = endOfBlock(line.number, doc.lines + 1, (i) => doc.line(i).text)
+          if (n >= 0) {
+            const end = doc.line(n).to
+            if (end >= ref.to) {
+              covered = end
+              htmlRanges.push({ from: line.from, to: end })
+              if (!inBlock(line.from, end)) {
+                const refs = /^<details\b/i.test(line.text) ? documentReferences(doc) : undefined
+                show(line.from, end, true, undefined, refs)
+              } else light(line.from, end)
+            }
+          }
+        }
+      }
+      return false
+    },
+  })
   const noteMarks = notes(state)
   for (const [from, entry] of noteMarks) {
-    if (from < span.from || from > span.to || from < frontEnd || active(from, entry.to)) continue
+    if (
+      from < span.from ||
+      from > span.to ||
+      from < frontEnd ||
+      active(from, entry.to) ||
+      htmlRanges.some((r) => from >= r.from && from <= r.to)
+    )
+      continue
     result.push(Decoration.replace({ widget: entry.widget }).range(from, entry.to))
   }
+  let htmlIndex = 0
   syntaxTree(state).iterate({
     from: Math.min(span.from, doc.length),
     to: Math.min(span.to, doc.length),
     enter(ref) {
       const { name, from, to } = ref
       if (name === 'Document' || to <= from) return
+      while (htmlIndex < htmlRanges.length && htmlRanges[htmlIndex].to < from) htmlIndex++
+      if (htmlRanges[htmlIndex] && from >= htmlRanges[htmlIndex].from) return false
       if (from < frontEnd || ((name === 'Link' || name === 'LinkReference') && noteMarks.has(from)))
         return false
       const a = doc.lineAt(from),
@@ -336,9 +417,26 @@ function build(state: EditorState, path: string | null): DecorationSet {
         case 'HeaderMark': {
           const prefix = state.sliceDoc(from, from + 1) === '#'
           const stop = to + (prefix && /\s/.test(state.sliceDoc(to, Math.min(to + 1, a.to))) ? 1 : 0)
-          if (active(from, stop) || (a.to === stop && a.from === from && prefix)) mark(from, to, 'syntax')
+          if (
+            (prefs.showCurrent && inBlock(a.from, a.to)) ||
+            active(from, stop) ||
+            (a.to === stop && a.from === from && prefix)
+          )
+            mark(from, to, 'syntax')
           else if (prefix) mask(from, stop)
           else if (from === a.from && from > 0 && !active(from - 1, to)) mask(from - 1, to)
+          break
+        }
+        case 'Blockquote': {
+          if (
+            solo &&
+            !inBlock(a.from, b.to) &&
+            /^> *\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i.test(a.text) &&
+            to - from < 30000
+          ) {
+            show(from, to, true)
+            return false
+          }
           break
         }
         case 'QuoteMark':
@@ -363,12 +461,19 @@ function build(state: EditorState, path: string | null): DecorationSet {
           }
           return false
         case 'Table':
-          if (!editing && solo && to - from < 120_000) {
+          if (!editing && solo && to - from < 120_000 && fitsTable(state.sliceDoc(from, to))) {
+            const source = state.sliceDoc(from, to)
             result.push(
               Decoration.replace({
                 block: true,
                 inclusive: false,
-                widget: new TableGrid(state.sliceDoc(from, to), from, path),
+                widget: new TableGrid(
+                  source,
+                  from,
+                  path,
+                  documentEquations(doc, a.number, source, false),
+                  source.includes('[') ? documentReferences(doc) : undefined,
+                ),
               }).range(from, to),
             )
           } else {
@@ -388,8 +493,63 @@ function build(state: EditorState, path: string | null): DecorationSet {
             name === 'BlockMath'
               ? a.number !== b.number && b.text.trimEnd().endsWith(a.text[0] === '$' ? '$$' : '\\]')
               : name !== 'FencedCode' || (a.number !== b.number && ref.node.lastChild?.name === 'CodeMark')
-          if (!inBlock(a.from, b.to) && complete && (solo || name === 'CodeBlock') && to - from < 120_000) {
-            show(name === 'CodeBlock' ? a.from : from, to, true)
+          const isolated =
+            solo ||
+            (name === 'FencedCode' &&
+              ref.node.parent?.name === 'Document' &&
+              /^ {0,3}$/.test(state.sliceDoc(a.from, from)) &&
+              !state.sliceDoc(to, b.to).trim())
+          const code =
+            name === 'FencedCode' && complete && isolated && b.number > a.number + 1
+              ? codeBounds(state, a, b)
+              : null
+          if (
+            code &&
+            inBlock(a.from, b.to) &&
+            selection.ranges.every((r) => r.from >= code.from && r.to <= code.to)
+          ) {
+            for (const token of activeTokens(state, code.from, code.to, code.lang)) result.push(token)
+            result.push(Decoration.line({ class: 'if-code-head' }).range(a.from))
+            result.push(Decoration.replace({}).range(a.from, a.to))
+            for (let n = Math.max(firstLine, a.number + 1); n <= Math.min(lastLine, b.number - 1); n++) {
+              const attributes: Record<string, string> = {
+                class: 'if-raw if-code-body' + (prefs.codeWrap ? '' : ' if-long-code'),
+              }
+              if (prefs.codeNumbers) attributes['data-n'] = String(n - a.number)
+              result.push(Decoration.line({ attributes }).range(doc.line(n).from))
+            }
+            result.push(Decoration.line({ class: 'if-code-foot' }).range(b.from))
+            result.push(
+              Decoration.replace({ widget: new CodeActions(a.from, code.lang) }).range(b.from, b.to),
+            )
+            if (
+              prefs.previewFences &&
+              /^(?:mermaid|flow(?:chart)?|sequence|js-sequence-diagrams|math|katex)$/i.test(code.lang) &&
+              code.to - code.from <= 50000 &&
+              state.sliceDoc(code.from, code.to).trim()
+            ) {
+              result.push(
+                Decoration.widget({
+                  widget: new FencePreview(
+                    state.sliceDoc(a.from, b.to),
+                    /^(?:math|katex)$/i.test(code.lang)
+                      ? documentEquations(doc, a.number, state.sliceDoc(code.from, code.to), true)
+                      : undefined,
+                  ),
+                  block: true,
+                  side: 1,
+                }).range(b.to),
+              )
+            }
+            return false
+          }
+          if (
+            !inBlock(a.from, b.to) &&
+            complete &&
+            (isolated || name === 'CodeBlock') &&
+            to - from < 120_000
+          ) {
+            show(a.from, b.to, true)
           } else {
             for (
               let i = Math.max(a.number, doc.lineAt(Math.min(doc.length, span.from)).number);
@@ -419,11 +579,22 @@ function build(state: EditorState, path: string | null): DecorationSet {
         case 'URL':
         case 'Autolink': {
           const text = state.sliceDoc(from, to)
+          if (
+            !prefs.autoLinks &&
+            (name === 'Autolink' || name === 'URL') &&
+            !text.startsWith('<') &&
+            !['Link', 'Autolink'].includes(ref.node.parent?.name || '')
+          )
+            return false
           if (name === 'Link' && /^\[toc\]$/i.test(text) && solo) {
             if (!editing) show(from, to, true, doc.toString())
             return false
           }
-          if (name === 'Link' && !ref.node.getChild('URL')) return false
+          if ((name === 'Link' || name === 'Image') && !ref.node.getChild('URL')) {
+            const refs = documentReferences(doc, text)
+            if (refs && !editing) show(from, to, name === 'Image' && solo, undefined, refs)
+            return false
+          }
           const block = solo && (name === 'Image' || (name === 'InlineFormula' && /^(\$\$|\\\[)/.test(text)))
           if (!(block ? inBlock(from, to) : editing) && (a.number === b.number || block))
             show(from, to, block)

@@ -1,6 +1,11 @@
 import { redo, selectAll, undo } from '@codemirror/commands'
-import { openSearchPanel } from '@codemirror/search'
+import { openSearchPanel, closeSearchPanel } from '@codemirror/search'
 import type { EditorView, KeyBinding } from '@codemirror/view'
+import { codeCommand, defaultLanguage, selectCode, fenceAt, assignDefault } from './code-tools'
+import { prefs } from './config'
+import { codeDelimiter } from './interchange'
+import { tableFromSelection } from './editor-table'
+import { toast } from './ui'
 import { paragraphKeys } from './writing-input'
 import { textCommand, wrap, styles } from './writing-format'
 export { writingInput } from './writing-input'
@@ -20,11 +25,11 @@ function styleLines(view: EditorView, name: string) {
     const [, indent, current = ''] = line.text.match(before)!
     const list =
       name === 'ol'
-        ? i - start.number + 1 + '. '
+        ? (prefs.repeatOne ? 1 : i - start.number + 1) + '. '
         : name === 'ul'
-          ? '- '
+          ? prefs.bullet + ' '
           : name === 'task'
-            ? '- [ ] '
+            ? prefs.bullet + ' [ ] '
             : name === 'quote'
               ? '> '
               : headingPrefix
@@ -59,7 +64,9 @@ function addBlock(view: EditorView, name: string) {
   const after = state.sliceDoc(to, Math.min(to + 2, state.doc.length))
   const prefix = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
   const suffix = !after || !after.startsWith('\n') ? '\n\n' : after.startsWith('\n\n') ? '' : '\n'
-  let body: string, offset: number
+  let body: string,
+    offset: number,
+    languageAt = -1
   switch (name) {
     case 'rule':
       body = selection + (selection ? '\n\n' : '') + '---'
@@ -67,20 +74,8 @@ function addBlock(view: EditorView, name: string) {
       break
     case 'table': {
       if (selection.includes('\t') || selection.includes('\n')) {
-        const rows = selection
-          .trimEnd()
-          .split('\n')
-          .map((row) => row.split('\t'))
-        const columns = Math.max(1, ...rows.map((row) => row.length))
-        rows.splice(1, 0, Array(columns).fill('---'))
-        body = rows
-          .map(
-            (row) =>
-              '| ' +
-              Array.from({ length: columns }, (_, i) => (row[i] || '').replace(/\|/g, '\\|')).join(' | ') +
-              ' |',
-          )
-          .join('\n')
+        body = tableFromSelection(selection)
+        if (!body) return toast('未找到可转换的表格内容。')
       } else {
         body =
           '| ' +
@@ -91,11 +86,9 @@ function addBlock(view: EditorView, name: string) {
       break
     }
     default: {
-      const fence =
-        name === 'math'
-          ? '$$'
-          : '`'.repeat(Math.max(3, ...Array.from(selection.matchAll(/`+/g), (m) => m[0].length + 1)))
+      const fence = name === 'math' ? '$$' : codeDelimiter(selection)
       const title = fence + (name === 'mermaid' ? 'mermaid' : '')
+      if (name === 'fence') languageAt = from + prefix.length + title.length
       const content = selection || (name === 'mermaid' ? 'flowchart LR\n    A[开始] --> B[完成]' : '')
       body = title + '\n' + content + '\n' + fence
       offset = title.length + 1 + content.length
@@ -108,6 +101,7 @@ function addBlock(view: EditorView, name: string) {
     scrollIntoView: true,
     userEvent: 'input.format',
   })
+  if (languageAt >= 0) assignDefault(view, defaultLanguage('menu'), languageAt)
 }
 
 function openReplace(view: EditorView) {
@@ -122,6 +116,25 @@ export const writingKeys: KeyBinding[] = [
 ]
 
 export function command(view: EditorView, name: string) {
+  if (codeCommand(view, name)) return
+  if (name === 'selectAll' && selectCode(view)) return
+  if (name === 'fence' && view.dom.classList.contains('if-live')) {
+    const block = fenceAt(view.state)
+    const range = view.state.selection.main
+    if (block && range.from >= block.open.from && range.to <= block.close.to) {
+      codeCommand(view, 'unwrapCode')
+      return
+    }
+  }
+  if (
+    (name === 'find' || name === 'replace') &&
+    view.dom.querySelector('.cm-search input[name=' + (name === 'find' ? 'search' : 'replace') + ']') ===
+      document.activeElement
+  ) {
+    closeSearchPanel(view)
+    view.focus()
+    return
+  }
   if (name === 'find') return void openSearchPanel(view)
   if (name === 'replace') return void openReplace(view)
   if (name === 'undo') undo(view)

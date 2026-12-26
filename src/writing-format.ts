@@ -2,6 +2,7 @@ import { EditorSelection, type EditorState, type SelectionRange, type ChangeSpec
 import { EditorView } from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import { ancestor, indent } from './writing-input'
+import { codeDelimiter } from './interchange'
 
 // Matched markers only. In particular, do not clear '*' used as literal text,
 // strip the path from an image, or rewrite examples inside a code block.
@@ -83,8 +84,7 @@ export function wrap(view: EditorView, style: string) {
       }
     }
     if (style === 'InlineCode' && content.includes('`')) {
-      const longest = Array.from(content.matchAll(/`+/g)).reduce((m, n) => Math.max(m, n[0].length), 0)
-      open = '`'.repeat(longest + 1)
+      open = codeDelimiter(content, 1)
       close = open
       if (content.startsWith('`') || content.endsWith('`')) {
         open += ' '
@@ -115,7 +115,7 @@ function word(state: EditorState, pos: number) {
   return EditorSelection.range(start, start + part.segment.length)
 }
 
-function scope(state: EditorState, range: SelectionRange) {
+export function scope(state: EditorState, range: SelectionRange) {
   const node = ancestor(state, range.from, inlinePattern)
   if (node && range.to <= node.to) {
     const inner = delimiters(state, node)

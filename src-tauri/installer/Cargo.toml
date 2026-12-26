@@ -1,0 +1,22 @@
+[package]
+name = "inkfold-maintenance"
+version = "0.4.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "inkfold-maintenance"
+path = "maintenance.rs"
+
+[dependencies]
+sha2 = "=0.10.9"
+winreg = { version = "=0.56.0", features = ["transactions"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Storage_FileSystem"] }
+
+[profile.release]
+opt-level = "s"
+strip = true
+panic = "abort"
+lto = true
+codegen-units = 1

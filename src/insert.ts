@@ -6,7 +6,7 @@ export async function tablePicker(view: EditorView) {
   const done = panel(
     '插入表格',
     '<div class="tableSize"><label>行数（含表头）<input id="rowCount" type="number" min="2" max="100" required value="3" autofocus></label>' +
-      '<label>列数<input id="colCount" type="number" min="1" max="30" required value="3"></label></div>' +
+      '<label>列数<input id="colCount" type="number" min="1" max="100" required value="3"></label></div>' +
       '<div id="sizeGrid">' +
       Array.from(
         { length: 80 },

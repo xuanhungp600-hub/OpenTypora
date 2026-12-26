@@ -1,0 +1,75 @@
+{
+  "name": "open-in-inkfold",
+  "displayName": "在墨栖中打开",
+  "description": "将本地 Markdown 文件交给墨栖 InkFold，定位到当前光标。",
+  "publisher": "inkfold",
+  "version": "0.4.0",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "extensionKind": [
+    "ui"
+  ],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "inkfold.open",
+        "title": "在墨栖中打开",
+        "category": "InkFold"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "inkfold.open",
+          "when": "isWindows && resourceScheme == file && resourceExtname =~ /\\.(md|markdown|mdown|mkd|mkdn|mdwn|mdtxt|mtext|mdx|qmd|rmd|txt)$/i",
+          "group": "navigation@7"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "inkfold.open",
+          "when": "isWindows && resourceScheme == file && resourceExtname =~ /\\.(md|markdown|mdown|mkd|mkdn|mdwn|mdtxt|mtext|mdx|qmd|rmd|txt)$/i",
+          "group": "navigation@7"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "inkfold.open",
+          "when": "isWindows && resourceScheme == file && resourceExtname =~ /\\.(md|markdown|mdown|mkd|mkdn|mdwn|mdtxt|mtext|mdx|qmd|rmd|txt)$/i",
+          "group": "navigation@7"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "inkfold.open",
+          "when": "isWindows && resourceScheme == file && resourceExtname =~ /\\.(md|markdown|mdown|mkd|mkdn|mdwn|mdtxt|mtext|mdx|qmd|rmd|txt)$/i"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "墨栖 InkFold",
+      "properties": {
+        "inkfold.executable": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "InkFold.exe 绝对路径。留空时读取当前用户的安装记录并回退到默认位置。使用免安装版时请指定路径。"
+        }
+      }
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import { codeStyle, noteId, quoteStyle, alertLabels } from './interchange'
 import {
   AlignmentType,
   Bookmark,
@@ -5,6 +6,7 @@ import {
   CheckBox,
   Document,
   ExternalHyperlink,
+  FootnoteReferenceRun,
   HeadingLevel,
   ImageRun,
   InternalHyperlink,
@@ -25,7 +27,7 @@ import {
 
 type Style = IRunPropertiesOptions
 type Flow = Paragraph | Table
-type Context = { indent?: number; quote?: boolean; list?: string }
+type Context = { indent?: number; quote?: string; list?: string }
 const bodyFont = { ascii: 'Calibri', hAnsi: 'Calibri', eastAsia: 'Microsoft YaHei' }
 const codeFont = { ascii: 'Consolas', hAnsi: 'Consolas', eastAsia: 'Microsoft YaHei' }
 const levels = [
@@ -81,11 +83,14 @@ function imageRun(img: HTMLImageElement, maxWidth: number) {
   const width = Math.max(1, img.width || img.naturalWidth)
   const height = Math.max(1, img.height || img.naturalHeight)
   const ratio = Math.min(1, maxWidth / width, 818 / height)
+  const diagram = img.closest<HTMLElement>('figure.diagram')
   return new ImageRun({
     type,
     data: native ? bytes(src) : raster(img, width, height, 3),
     transformation: { width: Math.round(width * ratio), height: Math.round(height * ratio) },
-    altText: { name: img.alt || '图片', description: img.alt },
+    altText: diagram?.dataset.source
+      ? { name: 'InkFoldDiagram:' + diagram.dataset.diagram, description: plain(diagram.dataset.source) }
+      : { name: img.alt || '图片', description: img.alt },
   })
 }
 
@@ -94,6 +99,21 @@ function imageRun(img: HTMLImageElement, maxWidth: number) {
 async function formulaRun(node: HTMLElement, maxWidth: number) {
   const tex = node.dataset.tex || ''
   const math = node.querySelector<HTMLElement>('.katex')
+  const svg = node.querySelector<HTMLImageElement>('img.ink-math-image')
+  if (svg) {
+    const width = svg.naturalWidth || svg.width,
+      height = svg.naturalHeight || svg.height
+    const scale = Math.min(1, maxWidth / width, 818 / height)
+    return new ImageRun({
+      type: 'png',
+      data: raster(svg, width, height, 3),
+      transformation: { width: Math.ceil(width * scale), height: Math.ceil(height * scale) },
+      altText: {
+        name: node.classList.contains('math-display') ? '独立公式' : '行内公式',
+        description: plain(tex),
+      },
+    })
+  }
   if (!math) return new TextRun(tex)
   try {
     const { embeddedMath } = await import('./export-fonts')
@@ -102,6 +122,12 @@ async function formulaRun(node: HTMLElement, maxWidth: number) {
       'display:inline-block;background:white;color:#202729;font:16px/1.2 serif;padding:4px;white-space:nowrap'
     const clone = math.cloneNode(true) as HTMLElement
     clone.querySelector('.katex-mathml')?.remove()
+    // A detached KaTeX tag otherwise remains absolutely positioned and is
+    // clipped when the Word bitmap is measured at its intrinsic width.
+    for (const tag of clone.querySelectorAll<HTMLElement>(':scope > .katex-html > :is(.katex-tag,.tag)')) {
+      tag.style.position = 'static'
+      tag.style.marginLeft = '1.5em'
+    }
     host.append(clone)
     node.append(host)
     const rect = host.getBoundingClientRect()
@@ -128,7 +154,10 @@ async function formulaRun(node: HTMLElement, maxWidth: number) {
       type: 'png',
       data: raster(img, width, height, 3),
       transformation: { width: Math.ceil(width * scale), height: Math.ceil(height * scale) },
-      altText: { name: '公式', description: tex },
+      altText: {
+        name: node.classList.contains('math-display') ? '独立公式' : '行内公式',
+        description: plain(tex),
+      },
     })
   } catch {
     // Some WebViews disallow foreignObject rasterization. Preserve the
@@ -147,8 +176,16 @@ function plain(text: string) {
   return text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '')
 }
 
-export async function wordOutput(root: HTMLElement, title: string): Promise<Uint8Array> {
+export async function wordOutput(
+  root: HTMLElement,
+  title: string,
+  meta: import('./publication').Publication = {},
+): Promise<Uint8Array> {
+  const codeStyles = new Map<string, string>()
   const numbering: NumberingDefinition[] = []
+  const footnotes: Record<string, { children: Flow[] }> = {}
+  const bodyStyles: Record<string, string> = { InkTOC: '目录条目', InkQuote: '引用' }
+  for (const [type, label] of Object.entries(alertLabels)) bodyStyles['InkAlert' + type] = '提示框 · ' + label
   const bookmarks = new Map<string, string>()
   for (const element of root.querySelectorAll('[id]')) {
     if (!bookmarks.has(element.id)) bookmarks.set(element.id, 'sec' + bookmarks.size)
@@ -172,6 +209,14 @@ export async function wordOutput(root: HTMLElement, title: string): Promise<Uint
         continue
       }
       if (!(n instanceof HTMLElement)) continue
+      if (n.matches('.footnote-backref')) continue
+      if (n.matches('.footnote-ref')) {
+        const id = noteId(n)
+        if (id && root.querySelector('#fn' + id + '.footnote-item')) {
+          result.push(new FootnoteReferenceRun(Number(id)))
+          continue
+        }
+      }
       if (n.tagName === 'BR') {
         result.push(new TextRun({ break: 1 }))
         continue
@@ -189,7 +234,10 @@ export async function wordOutput(root: HTMLElement, title: string): Promise<Uint
         continue
       }
       if (n.classList.contains('math')) {
-        result.push(await formulaRun(n, width))
+        const link = n.dataset.equationLink && bookmarks.get('ink-eq-' + n.dataset.equationLink)
+        const body = [await formulaRun(n, width)]
+        if (link) result.push(new InternalHyperlink({ anchor: link, children: body }))
+        else result.push(...anchor(n, body))
         continue
       }
       const format: Style = pre ? style : { ...style, ...inlineStyles[n.tagName] }
@@ -210,6 +258,7 @@ export async function wordOutput(root: HTMLElement, title: string): Promise<Uint
           runs = [new ExternalHyperlink({ link: href, children: runs })]
       }
       result.push(...anchor(n, runs))
+      if (n.matches('.alert-title')) result.push(new TextRun('  '))
     }
     return result
   }
@@ -273,6 +322,7 @@ export async function wordOutput(root: HTMLElement, title: string): Promise<Uint
           ...(ctx.quote
             ? { border: { left: { style: BorderStyle.SINGLE, size: 18, color: accent, space: 8 } } }
             : {}),
+          ...(ctx.quote ? { style: first ? ctx.quote : 'InkQuote' } : {}),
           ...(first && ctx.list
             ? { numbering: { reference: ctx.list, level: 0 } }
             : { indent: { left: indent } }),
@@ -297,6 +347,7 @@ export async function wordOutput(root: HTMLElement, title: string): Promise<Uint
         continue
       }
       await flush()
+      if (node.matches('section.footnotes,.footnotes-sep')) continue
       const tag = node.tagName
       if (/^H[1-6]$/.test(tag)) {
         add(anchor(node, await inline(node.childNodes, {}, width)), {
@@ -341,12 +392,19 @@ export async function wordOutput(root: HTMLElement, title: string): Promise<Uint
         }
       } else if (tag === 'PRE') {
         const runs = await inline(node.childNodes, { font: codeFont, size: 19, noProof: true }, width, true)
-        add(runs, { shading: { fill: 'F2F5F4' }, spacing: { line: 270, before: 120, after: 160 } })
+        const language = node.dataset.lang || ''
+        const style = node.classList.contains('frontmatter') ? 'InkFrontMatter' : codeStyle(language)
+        codeStyles.set(
+          style,
+          style === 'InkFrontMatter' ? 'YAML 文档信息' : '代码块' + (language ? ' · ' + language : ''),
+        )
+        add(runs, { style, shading: { fill: 'F2F5F4' }, spacing: { line: 270, before: 120, after: 160 } })
       } else if (tag === 'BLOCKQUOTE') {
-        content.push(...(await blocks(node, { quote: true, indent: indent + 340 })))
+        content.push(...(await blocks(node, { quote: quoteStyle(node), indent: indent + 340 })))
       } else if (tag === 'NAV') {
         for (const link of node.querySelectorAll('a')) {
           add(await inline([link]), {
+            style: 'InkTOC',
             indent: { left: Math.round(parseFloat(link.style.paddingLeft) * 230) || 0 },
             spacing: { after: 65 },
           })
@@ -361,12 +419,29 @@ export async function wordOutput(root: HTMLElement, title: string): Promise<Uint
     return content
   }
 
+  for (const entry of root.querySelectorAll<HTMLElement>('li.footnote-item')) {
+    const id = entry.id.match(/^fn(\d+)$/)?.[1]
+    if (id) footnotes[id] = { children: await blocks(entry) }
+  }
   const children = await blocks(root)
   const file = new Document({
-    creator: 'InkFold',
+    creator: plain(meta.author || 'InkFold'),
+    description: plain(meta.description || meta.subject || ''),
+    keywords: plain(meta.keywords || ''),
     title: plain(title),
     numbering: { config: numbering },
+    footnotes,
     styles: {
+      paragraphStyles: [
+        ...Object.entries(bodyStyles).map(([id, name]) => ({ id, name, basedOn: 'Normal', next: 'Normal' })),
+        ...Array.from(codeStyles, ([id, name]) => ({
+          id,
+          name,
+          basedOn: 'Normal',
+          next: 'Normal',
+          run: { font: codeFont, size: 19 },
+        })),
+      ],
       default: {
         document: {
           run: { font: bodyFont, size: 22, color: bodyColor },

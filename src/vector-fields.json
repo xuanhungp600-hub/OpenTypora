@@ -1,0 +1,5 @@
+{
+  "elements": "svg g title desc defs path rect circle ellipse line polyline polygon text tspan clipPath linearGradient radialGradient stop marker mask",
+  "attributes": "xmlns viewBox width height x y x1 x2 y1 y2 dx dy cx cy r rx ry fx fy d points id transform preserveAspectRatio overflow gradientTransform gradientUnits spreadMethod offset markerWidth markerHeight markerUnits orient refX refY clipPathUnits textLength lengthAdjust rotate",
+  "presentation": "fill stroke color fill-rule stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset stroke-miterlimit opacity fill-opacity stroke-opacity text-anchor font-size font-family font-style font-weight letter-spacing dominant-baseline alignment-baseline baseline-shift text-decoration clip-path clip-rule mask marker-start marker-mid marker-end stop-color stop-opacity paint-order vector-effect"
+}
