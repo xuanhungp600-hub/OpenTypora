@@ -1,0 +1,66 @@
+{
+  "package": {
+    "version": "0.4.0",
+    "mode": "Package",
+    "passed": true,
+    "checks": [
+      "Packaged Rust maintenance binary equals build",
+      "Opt-in cleanup removes only the running setup copy",
+      "No app or uninstall entry remains after removing the setup copy",
+      "Personal file outside installation is byte-for-byte intact"
+    ],
+    "installerSha256": "c8acb93383df9e166ddc5e0d88241977d63616a868c932b03a2d4d83d7db0004",
+    "helperSha256": "9c8ec65444dbfcc3dc328da568386e0d1a25c585ce2c0700ce66bf22d196f6b4"
+  },
+  "earlierCandidate": {
+    "version": "0.4.0",
+    "mode": "All",
+    "passed": true,
+    "checks": [
+      "Packaged Rust maintenance binary equals build",
+      "Refuse occupied directory without changing files",
+      "Reject paths beyond 205 UTF-16 units before writing files",
+      "Accept 205-unit folder with its bundled subdirectory",
+      "Remove long-path install with no leftover directory",
+      "Late menu conflict rolls back partial registration and staged files",
+      "Custom Chinese path, spaces and registration",
+      "Both shortcuts and all 15 Explorer commands",
+      "Installed inventory includes eight payload files",
+      "Locked cache restores editor, uninstaller, registration, drafts and menus",
+      "Blocked cleanup preserves drafts and registration while locked",
+      "Shared portable profile in use prevents draft removal",
+      "Move preserves edited examples and personal notes",
+      "New location, new shortcuts and intact drafts",
+      "Full removal from setup deletes app, uninstaller and default data",
+      "No app registration, shortcuts or Explorer verbs remain",
+      "Setup copy retained by default",
+      "Empty parents created by setup are gone and prior empty keys survive",
+      "Recognize archived 0.3.0 files and repair missing uninstaller",
+      "Windows uninstall entry keeps drafts by default",
+      "Setup clears previously retained profiles",
+      "Opt-in cleanup removes only the running setup copy",
+      "No app or uninstall entry remains after removing the setup copy",
+      "Personal file outside installation is byte-for-byte intact"
+    ],
+    "installerSha256": "522bc34fb70e92536e99def0423d817768723a3901545940a281ac85b18c77e9",
+    "helperSha256": "9c8ec65444dbfcc3dc328da568386e0d1a25c585ce2c0700ce66bf22d196f6b4",
+    "templateSha256": "9392d9f7a4303f19d41fcb6e40ee2e69ef431537db21841a1b2f9c5e9408f86a"
+  },
+  "integration": {
+    "version": "0.4.0",
+    "passed": true,
+    "status": 15,
+    "whatIf": 15,
+    "verified": [
+      "extension.js",
+      "lookup.js",
+      "README.md"
+    ],
+    "lookup": {
+      "registered": true,
+      "portable": true,
+      "reject": true
+    },
+    "vsixSha256": "ececef9ae5f07b7d7347896671d83714f4cd91a800a614cf94e3d4ee755efd3b"
+  }
+}

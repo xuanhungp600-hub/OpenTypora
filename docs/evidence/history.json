@@ -1,0 +1,93 @@
+{
+  "0.1.0": {
+    "first": {
+      "utc": "2026-12-26T04:20:07.165Z",
+      "passed": {
+        "html": {
+          "bytes": 390338
+        },
+        "docx": {
+          "bytes": 48649
+        },
+        "pdf": {
+          "bytes": 174789
+        },
+        "navigation": {
+          "files": true,
+          "saved": true,
+          "folderSearch": true,
+          "theme": true
+        },
+        "plugins": {
+          "customTheme": true,
+          "hotkey": true,
+          "plugin": true,
+          "undo": true
+        },
+        "editor": {
+          "undoRedo": true,
+          "source": true,
+          "inlineMath": true,
+          "task": true,
+          "tableRows": 2,
+          "replacements": 2
+        },
+        "draft": {
+          "snapshot": true
+        },
+        "preview": {
+          "tables": 1,
+          "formulas": 2,
+          "tasks": 3,
+          "hljs": 4,
+          "footnotes": 1,
+          "headings": 5
+        }
+      },
+      "failed": [
+        "reset"
+      ]
+    },
+    "retry": {
+      "utc": "2026-12-26T04:20:43.854Z",
+      "passed": {
+        "reset": true
+      },
+      "failed": []
+    }
+  },
+  "0.2.0": {
+    "writing-0.2": {
+      "checks": [
+        "表头回车、单元格输入、Ctrl+Enter 增行、Esc 返回正文",
+        "公式块补齐、浮动预览与 Ctrl+Enter 退出"
+      ],
+      "ok": false,
+      "errorCount": 1
+    },
+    "writing-0.2-resume": {
+      "checks": [
+        "F8 专注、F9 当前行居中",
+        "回车分段、Shift+Enter 换行、Ctrl+U 退出及源码一致性",
+        "Ctrl+P 快速打开"
+      ],
+      "ok": true,
+      "errorCount": 0
+    }
+  },
+  "0.3.0": {
+    "upgrade-151536": {
+      "preview breaks": true,
+      "anchor": true,
+      "pdf": true,
+      "docx": true,
+      "html": true,
+      "notes": true,
+      "column": true,
+      "list": true,
+      "hard break": true,
+      "table saved": true,
+      "history": true
+    }
+  }
+}

@@ -1,0 +1,420 @@
+{
+  "date": "2026-12-26",
+  "timezone": "Asia/Shanghai",
+  "build": {
+    "version": "0.4.0",
+    "extracted": true,
+    "markerOnly": true,
+    "installerSha256": "c8acb93383df9e166ddc5e0d88241977d63616a868c932b03a2d4d83d7db0004",
+    "standaloneSha256": "2a11696f36efae82ad91bb77ec221c34dad4df895873907d72a0b352db942214",
+    "payloadSha256": "3cb927e04d8aa62c679af88bcf85d1a0673db438117114d9a58def0130ce991b"
+  },
+  "runs": {
+    "213312-959": {
+      "ok": false,
+      "groups": {
+        "links": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "live reference links and pictures",
+              "ok": true
+            },
+            {
+              "name": "collapsible block with blank lines, Markdown and references",
+              "ok": true
+            },
+            {
+              "name": "structural HTML without executable attributes",
+              "ok": true
+            },
+            {
+              "name": "reference inside details in preview",
+              "ok": true
+            },
+            {
+              "name": "link requires confirmation before creation",
+              "ok": true
+            },
+            {
+              "name": "confirmed local link creates only intended file",
+              "ok": true
+            },
+            {
+              "name": "Explorer command opens naming dialog and creates document",
+              "ok": true
+            }
+          ]
+        },
+        "codeDelta": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "python alias indentation",
+              "ok": true
+            },
+            {
+              "name": "Backspace removes one indentation level",
+              "ok": true
+            },
+            {
+              "name": "toggle comments with indentation",
+              "ok": true
+            },
+            {
+              "name": "toggle back and preserve selection",
+              "ok": true
+            },
+            {
+              "name": "code Ctrl+A and copy as plain source",
+              "ok": true
+            },
+            {
+              "name": "Shift+Tab autoindent selected code",
+              "ok": true
+            },
+            {
+              "name": "JavaScript uses //",
+              "ok": true
+            },
+            {
+              "name": "comment undo and integrity of both fences",
+              "ok": true
+            }
+          ]
+        },
+        "tableKeys": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "Alt+Down moves a body row and retains focus",
+              "ok": true
+            },
+            {
+              "name": "Alt+Right moves header, contents and alignment",
+              "ok": true
+            },
+            {
+              "name": "Ctrl+Alt+Shift+L removes only the active body row",
+              "ok": true
+            },
+            {
+              "name": "undo restores just that row",
+              "ok": true
+            }
+          ]
+        },
+        "lineClipboard": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "empty selection leaves text and clipboard substitute intact",
+              "ok": true
+            },
+            {
+              "name": "normal selection still copies",
+              "ok": true
+            },
+            {
+              "name": "copy preference is independent from cut",
+              "ok": true
+            },
+            {
+              "name": "enabled cut acts on one line",
+              "ok": true
+            },
+            {
+              "name": "undo restores original first line",
+              "ok": true
+            }
+          ]
+        },
+        "fileLinks": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "use selected title and encode reserved characters",
+              "ok": true
+            },
+            {
+              "name": "synthetic Tauri drop inserts a file and folder with a single edit",
+              "ok": true
+            },
+            {
+              "name": "one undo removes both dropped items",
+              "ok": true
+            },
+            {
+              "name": "links round-trip, including literal punctuation",
+              "ok": true
+            },
+            {
+              "name": "non-documents resolve as inert attachments",
+              "ok": true
+            },
+            {
+              "name": "open relative document without altering its source",
+              "ok": true
+            }
+          ]
+        },
+        "fileDefaults": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "a second real window follows the extension and preserves disabled history",
+              "ok": true
+            },
+            {
+              "name": "new tab uses preferred extension",
+              "ok": true
+            },
+            {
+              "name": "save picker gets default suffix and first filter, native writer persists text",
+              "ok": true
+            },
+            {
+              "name": "new file in the tree has correct suffix",
+              "ok": true
+            },
+            {
+              "name": "no stale recently closed items or new records",
+              "ok": true
+            },
+            {
+              "name": "import as draft follows the same extension, keeps CSV intact",
+              "ok": true
+            }
+          ]
+        },
+        "vectorFiles": {
+          "passed": false,
+          "checks": [
+            {
+              "name": "公式编号 saved as a visible static SVG",
+              "ok": true,
+              "readback": {
+                "width": 161,
+                "height": 19,
+                "safe": true,
+                "paths": 8,
+                "colors": 1,
+                "zones": [
+                  0,
+                  815,
+                  709,
+                  862,
+                  947
+                ]
+              }
+            },
+            {
+              "name": "resolved formula number is present at the right edge",
+              "ok": false,
+              "readback": {
+                "width": 161,
+                "height": 19,
+                "safe": true,
+                "paths": 8,
+                "colors": 1,
+                "zones": [
+                  0,
+                  815,
+                  709,
+                  862,
+                  947
+                ]
+              }
+            }
+          ]
+        },
+        "persistence": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "original sample remains unchanged",
+              "ok": true
+            }
+          ]
+        }
+      },
+      "errorCount": 0,
+      "warningCount": 0
+    },
+    "213405-290": {
+      "ok": true,
+      "groups": {
+        "vectorFiles": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "公式编号 saved as a visible static SVG",
+              "ok": true,
+              "readback": {
+                "width": 161,
+                "height": 19,
+                "safe": true,
+                "paths": 8,
+                "colors": 1,
+                "zones": [
+                  0,
+                  815,
+                  709,
+                  862,
+                  947
+                ]
+              }
+            },
+            {
+              "name": "resolved formula number is present at the right edge",
+              "ok": true,
+              "readback": {
+                "width": 161,
+                "height": 19,
+                "safe": true,
+                "paths": 8,
+                "colors": 1,
+                "zones": [
+                  0,
+                  815,
+                  709,
+                  862,
+                  947
+                ]
+              }
+            },
+            {
+              "name": "流程图 saved as a visible static SVG",
+              "ok": true,
+              "readback": {
+                "width": 572,
+                "height": 59,
+                "safe": true,
+                "paths": 4,
+                "colors": 219,
+                "zones": [
+                  11999,
+                  7799,
+                  12780,
+                  7796,
+                  11999
+                ]
+              }
+            },
+            {
+              "name": "Mermaid keeps all labels, connectors and color",
+              "ok": true,
+              "readback": {
+                "width": 572,
+                "height": 59,
+                "safe": true,
+                "paths": 4,
+                "colors": 219,
+                "zones": [
+                  11999,
+                  7799,
+                  12780,
+                  7796,
+                  11999
+                ]
+              }
+            },
+            {
+              "name": "时序图 saved as a visible static SVG",
+              "ok": true,
+              "readback": {
+                "width": 450,
+                "height": 317,
+                "safe": true,
+                "paths": 0,
+                "colors": 373,
+                "zones": [
+                  25106,
+                  57239,
+                  27548,
+                  57171,
+                  25106
+                ]
+              }
+            },
+            {
+              "name": "sequence labels survive",
+              "ok": true,
+              "readback": {
+                "width": 450,
+                "height": 317,
+                "safe": true,
+                "paths": 0,
+                "colors": 373,
+                "zones": [
+                  25106,
+                  57239,
+                  27548,
+                  57171,
+                  25106
+                ]
+              }
+            },
+            {
+              "name": "PNG and JPEG path selection and native writes still work",
+              "ok": true
+            },
+            {
+              "name": "行内公式 saved as a visible static SVG",
+              "ok": true,
+              "readback": {
+                "width": 74,
+                "height": 14,
+                "safe": true,
+                "paths": 5,
+                "colors": 1,
+                "zones": [
+                  442,
+                  273,
+                  483,
+                  276,
+                  413
+                ]
+              }
+            },
+            {
+              "name": "MathJax SVG retains all five pieces",
+              "ok": true,
+              "readback": {
+                "width": 74,
+                "height": 14,
+                "safe": true,
+                "paths": 5,
+                "colors": 1,
+                "zones": [
+                  442,
+                  273,
+                  483,
+                  276,
+                  413
+                ]
+              }
+            },
+            {
+              "name": "source, label and document on disk are unchanged",
+              "ok": true
+            }
+          ]
+        }
+      },
+      "errorCount": 0,
+      "warningCount": 0
+    }
+  },
+  "acceptedRunByGroup": {
+    "links": "213312-959",
+    "codeDelta": "213312-959",
+    "tableKeys": "213312-959",
+    "lineClipboard": "213312-959",
+    "fileLinks": "213312-959",
+    "fileDefaults": "213312-959",
+    "vectorFiles": "213405-290",
+    "persistence": "213312-959"
+  },
+  "acceptedChecks": 47
+}

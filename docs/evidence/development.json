@@ -1,0 +1,1250 @@
+{
+  "date": "2026-12-26",
+  "timezone": "Asia/Shanghai",
+  "runs": {
+    "164650-846": {
+      "installerSha256": "8cf69cd4d3756a00af5be9daed4eb7225a2278165c4db38a5dafdffd655b2da4",
+      "ok": false,
+      "passedGroups": {
+        "review": 7,
+        "languages": 3,
+        "codeOptions": 3,
+        "editor": 3,
+        "writing": 5,
+        "side": 7,
+        "files": 7,
+        "exports": 2,
+        "jpeg": 2,
+        "import-csv": 1,
+        "import-tsv": 1,
+        "import-docx": 1,
+        "import-odt": 1,
+        "import-epub": 1,
+        "import-html": 1,
+        "import-opml": 1,
+        "persistence": 1
+      },
+      "failedGroups": [
+        "code"
+      ],
+      "errorCount": 0,
+      "warningCount": 2
+    },
+    "172730-026": {
+      "installerSha256": "34d8e0cb4a1375b04751476848313b3fc0b5ed892d461dc25e17de49a5f22519",
+      "ok": false,
+      "passedGroups": {
+        "languages": 3,
+        "code": 11,
+        "active": 2,
+        "fences": 6,
+        "preferences": 4,
+        "codeOptions": 3,
+        "treeNew": 7,
+        "images": 3,
+        "exports": 2,
+        "jpeg": 2,
+        "landscape": 2,
+        "import-docx": 2,
+        "import-odt": 2,
+        "import-epub": 2,
+        "import-html": 2,
+        "import-opml": 2
+      },
+      "failedGroups": [
+        "math"
+      ],
+      "errorCount": 1,
+      "warningCount": 0
+    },
+    "181511-537": {
+      "installerSha256": "2a5c11ca41a4ca5fa4ff3c8fdee25c3e3aba5a9df7fcde3e839d6a985972ab52",
+      "ok": false,
+      "passedGroups": {
+        "startup": 1,
+        "review": 7,
+        "code": 11,
+        "switch": 3,
+        "math": 5,
+        "codeOptions": 3,
+        "editor": 3,
+        "side": 7,
+        "tabs": 3,
+        "codeDelta": 8,
+        "themes": 4,
+        "transferGuard": 6,
+        "publication": 7,
+        "exports": 2,
+        "landscape": 2,
+        "import-docx": 3,
+        "import-odt": 3,
+        "import-epub": 3,
+        "import-html": 3,
+        "import-plain.html": 3,
+        "import-opml": 3,
+        "persistence": 1
+      },
+      "failedGroups": [
+        "navigation",
+        "links"
+      ],
+      "errorCount": 0,
+      "warningCount": 1
+    },
+    "183918-116": {
+      "installerSha256": "7c3e366a56d18c409ed89c7ac9d0906833fc556364f15f9dcb72f60d6f5bf2f4",
+      "ok": false,
+      "passedGroups": {
+        "startup": 1,
+        "math": 6,
+        "navigation": 9,
+        "links": 7,
+        "persistence": 1
+      },
+      "failedGroups": [
+        "files"
+      ],
+      "errorCount": 0,
+      "warningCount": 0
+    },
+    "202804-868": {
+      "installerSha256": "522bc34fb70e92536e99def0423d817768723a3901545940a281ac85b18c77e9",
+      "ok": false,
+      "passedGroups": {
+        "files": 7,
+        "codeDelta": 8,
+        "innerFences": 7,
+        "delimiter": 1,
+        "visuals": 5,
+        "reloadImage": 2,
+        "persistence": 1
+      },
+      "failedGroups": [
+        "cards",
+        "references",
+        "legacyMath"
+      ],
+      "errorCount": 0,
+      "warningCount": 0
+    },
+    "203439-435": {
+      "installerSha256": "453dd22761f763cfdf9b97c9340a16e187d0c84f2c79ceaf8df7ad2278c64fcb",
+      "ok": true,
+      "passedGroups": {
+        "cards": 7,
+        "references": 12,
+        "legacyMath": 3
+      },
+      "failedGroups": [],
+      "errorCount": 0,
+      "warningCount": 0
+    },
+    "210828-747": {
+      "installerSha256": "ab06d1f5a251a27466a823d60f4887be3923b115d4a74a4dd925971fd572fbcd",
+      "ok": true,
+      "passedGroups": {
+        "math": 6,
+        "editor": 3,
+        "codeDelta": 8,
+        "wordCounts": 2,
+        "markupCode": 6,
+        "grammar": 4,
+        "headingLinks": 5,
+        "tableTools": 7,
+        "tabularPaste": 3,
+        "mathLayout": 3,
+        "references": 15,
+        "legacyMath": 3,
+        "import-csv": 1,
+        "import-tsv": 1
+      },
+      "failedGroups": [],
+      "errorCount": 0,
+      "warningCount": 0
+    },
+    "211431-609": {
+      "installerSha256": "fbdfa564b97660e146024de49089d92f4b600af93ce242495f586f046ebde65b",
+      "ok": true,
+      "passedGroups": {
+        "math": 6,
+        "wordCounts": 2,
+        "headingLinks": 5,
+        "mathLayout": 4,
+        "references": 15
+      },
+      "failedGroups": [],
+      "errorCount": 0,
+      "warningCount": 0
+    }
+  },
+  "languages": {
+    "run": "172730-026",
+    "principal": 128,
+    "total": 171,
+    "missing": [],
+    "changed": [],
+    "plain": [],
+    "preview": [
+      {
+        "language": "abap",
+        "tokens": 5
+      },
+      {
+        "language": "apl",
+        "tokens": 6
+      },
+      {
+        "language": "asn.1",
+        "tokens": 8
+      },
+      {
+        "language": "asp",
+        "tokens": 15
+      },
+      {
+        "language": "assembly",
+        "tokens": 4
+      },
+      {
+        "language": "bhdl",
+        "tokens": 3
+      },
+      {
+        "language": "c",
+        "tokens": 6
+      },
+      {
+        "language": "c#",
+        "tokens": 6
+      },
+      {
+        "language": "c++",
+        "tokens": 6
+      },
+      {
+        "language": "ceylon",
+        "tokens": 3
+      },
+      {
+        "language": "clojure",
+        "tokens": 5
+      },
+      {
+        "language": "cmake",
+        "tokens": 3
+      },
+      {
+        "language": "cobol",
+        "tokens": 6
+      },
+      {
+        "language": "coffeescript",
+        "tokens": 3
+      },
+      {
+        "language": "commonlisp",
+        "tokens": 3
+      },
+      {
+        "language": "cql",
+        "tokens": 6
+      },
+      {
+        "language": "crystal",
+        "tokens": 5
+      },
+      {
+        "language": "css",
+        "tokens": 3
+      },
+      {
+        "language": "cypher",
+        "tokens": 6
+      },
+      {
+        "language": "cython",
+        "tokens": 5
+      },
+      {
+        "language": "d",
+        "tokens": 3
+      },
+      {
+        "language": "dart",
+        "tokens": 4
+      },
+      {
+        "language": "diff",
+        "tokens": 2
+      },
+      {
+        "language": "django",
+        "tokens": 8
+      },
+      {
+        "language": "dockerfile",
+        "tokens": 3
+      },
+      {
+        "language": "dtd",
+        "tokens": 3
+      },
+      {
+        "language": "dylan",
+        "tokens": 6
+      },
+      {
+        "language": "elixir",
+        "tokens": 5
+      },
+      {
+        "language": "elm",
+        "tokens": 4
+      },
+      {
+        "language": "embeddedjs",
+        "tokens": 12
+      },
+      {
+        "language": "erb",
+        "tokens": 7
+      },
+      {
+        "language": "erlang",
+        "tokens": 4
+      },
+      {
+        "language": "f#",
+        "tokens": 3
+      },
+      {
+        "language": "forth",
+        "tokens": 2
+      },
+      {
+        "language": "fortran",
+        "tokens": 7
+      },
+      {
+        "language": "gfm",
+        "tokens": 2
+      },
+      {
+        "language": "gherkin",
+        "tokens": 4
+      },
+      {
+        "language": "glsl",
+        "tokens": 3
+      },
+      {
+        "language": "go",
+        "tokens": 5
+      },
+      {
+        "language": "groovy",
+        "tokens": 2
+      },
+      {
+        "language": "handlebars",
+        "tokens": 8
+      },
+      {
+        "language": "haskell",
+        "tokens": 4
+      },
+      {
+        "language": "haxe",
+        "tokens": 7
+      },
+      {
+        "language": "htaccess",
+        "tokens": 3
+      },
+      {
+        "language": "hive",
+        "tokens": 7
+      },
+      {
+        "language": "html",
+        "tokens": 7
+      },
+      {
+        "language": "http",
+        "tokens": 5
+      },
+      {
+        "language": "hxml",
+        "tokens": 2
+      },
+      {
+        "language": "idl",
+        "tokens": 5
+      },
+      {
+        "language": "jade",
+        "tokens": 3
+      },
+      {
+        "language": "java",
+        "tokens": 7
+      },
+      {
+        "language": "javascript",
+        "tokens": 2
+      },
+      {
+        "language": "jinja2",
+        "tokens": 9
+      },
+      {
+        "language": "json",
+        "tokens": 10
+      },
+      {
+        "language": "jsp",
+        "tokens": 1
+      },
+      {
+        "language": "jsx",
+        "tokens": 6
+      },
+      {
+        "language": "julia",
+        "tokens": 2
+      },
+      {
+        "language": "kotlin",
+        "tokens": 6
+      },
+      {
+        "language": "less",
+        "tokens": 5
+      },
+      {
+        "language": "livescript",
+        "tokens": 3
+      },
+      {
+        "language": "lua",
+        "tokens": 2
+      },
+      {
+        "language": "makefile",
+        "tokens": 2
+      },
+      {
+        "language": "mariadb",
+        "tokens": 4
+      },
+      {
+        "language": "markdown",
+        "tokens": 3
+      },
+      {
+        "language": "mbox",
+        "tokens": 5
+      },
+      {
+        "language": "mssql",
+        "tokens": 4
+      },
+      {
+        "language": "mysql",
+        "tokens": 4
+      },
+      {
+        "language": "nginx",
+        "tokens": 3
+      },
+      {
+        "language": "nim",
+        "tokens": 2
+      },
+      {
+        "language": "nsis",
+        "tokens": 4
+      },
+      {
+        "language": "objective-c",
+        "tokens": 5
+      },
+      {
+        "language": "ocaml",
+        "tokens": 2
+      },
+      {
+        "language": "octave",
+        "tokens": 7
+      },
+      {
+        "language": "oz",
+        "tokens": 3
+      },
+      {
+        "language": "pascal",
+        "tokens": 4
+      },
+      {
+        "language": "peg.js",
+        "tokens": 3
+      },
+      {
+        "language": "perl",
+        "tokens": 3
+      },
+      {
+        "language": "pgp",
+        "tokens": 2
+      },
+      {
+        "language": "php",
+        "tokens": 4
+      },
+      {
+        "language": "plsql",
+        "tokens": 5
+      },
+      {
+        "language": "powershell",
+        "tokens": 6
+      },
+      {
+        "language": "postgresql",
+        "tokens": 4
+      },
+      {
+        "language": "properties",
+        "tokens": 2
+      },
+      {
+        "language": "protobuf",
+        "tokens": 4
+      },
+      {
+        "language": "pseudocode",
+        "tokens": 6
+      },
+      {
+        "language": "pug",
+        "tokens": 3
+      },
+      {
+        "language": "python",
+        "tokens": 4
+      },
+      {
+        "language": "q",
+        "tokens": 4
+      },
+      {
+        "language": "r",
+        "tokens": 1
+      },
+      {
+        "language": "rst",
+        "tokens": 7
+      },
+      {
+        "language": "ruby",
+        "tokens": 4
+      },
+      {
+        "language": "rust",
+        "tokens": 5
+      },
+      {
+        "language": "sas",
+        "tokens": 2
+      },
+      {
+        "language": "scala",
+        "tokens": 5
+      },
+      {
+        "language": "scheme",
+        "tokens": 6
+      },
+      {
+        "language": "scss",
+        "tokens": 5
+      },
+      {
+        "language": "shell",
+        "tokens": 2
+      },
+      {
+        "language": "smalltalk",
+        "tokens": 2
+      },
+      {
+        "language": "smarty",
+        "tokens": 13
+      },
+      {
+        "language": "solidity",
+        "tokens": 8
+      },
+      {
+        "language": "spreadsheet",
+        "tokens": 3
+      },
+      {
+        "language": "sql",
+        "tokens": 3
+      },
+      {
+        "language": "squirrel",
+        "tokens": 4
+      },
+      {
+        "language": "stata",
+        "tokens": 2
+      },
+      {
+        "language": "stylus",
+        "tokens": 3
+      },
+      {
+        "language": "svelte",
+        "tokens": 6
+      },
+      {
+        "language": "swift",
+        "tokens": 3
+      },
+      {
+        "language": "systemverilog",
+        "tokens": 3
+      },
+      {
+        "language": "tcl",
+        "tokens": 4
+      },
+      {
+        "language": "tex",
+        "tokens": 4
+      },
+      {
+        "language": "tiddlywiki",
+        "tokens": 2
+      },
+      {
+        "language": "tiki",
+        "tokens": 2
+      },
+      {
+        "language": "toml",
+        "tokens": 3
+      },
+      {
+        "language": "turtle",
+        "tokens": 18
+      },
+      {
+        "language": "twig",
+        "tokens": 8
+      },
+      {
+        "language": "typescript",
+        "tokens": 4
+      },
+      {
+        "language": "v",
+        "tokens": 1
+      },
+      {
+        "language": "vb",
+        "tokens": 4
+      },
+      {
+        "language": "vbscript",
+        "tokens": 2
+      },
+      {
+        "language": "velocity",
+        "tokens": 7
+      },
+      {
+        "language": "verilog",
+        "tokens": 2
+      },
+      {
+        "language": "vue",
+        "tokens": 8
+      },
+      {
+        "language": "web-idl",
+        "tokens": 9
+      },
+      {
+        "language": "xml",
+        "tokens": 6
+      },
+      {
+        "language": "xquery",
+        "tokens": 7
+      },
+      {
+        "language": "yacas",
+        "tokens": 9
+      },
+      {
+        "language": "yaml",
+        "tokens": 3
+      },
+      {
+        "language": "yara",
+        "tokens": 3
+      },
+      {
+        "language": "aspx",
+        "tokens": 15
+      },
+      {
+        "language": "asp.net",
+        "tokens": 15
+      },
+      {
+        "language": "asm",
+        "tokens": 4
+      },
+      {
+        "language": "nasm",
+        "tokens": 4
+      },
+      {
+        "language": "gas",
+        "tokens": 3
+      },
+      {
+        "language": "clike",
+        "tokens": 6
+      },
+      {
+        "language": "csharp",
+        "tokens": 6
+      },
+      {
+        "language": "cpp",
+        "tokens": 6
+      },
+      {
+        "language": "cc",
+        "tokens": 6
+      },
+      {
+        "language": "coffee",
+        "tokens": 3
+      },
+      {
+        "language": "lisp",
+        "tokens": 3
+      },
+      {
+        "language": "cassandra",
+        "tokens": 6
+      },
+      {
+        "language": "xml-dtd",
+        "tokens": 3
+      },
+      {
+        "language": "ejs",
+        "tokens": 12
+      },
+      {
+        "language": "htmlmixed",
+        "tokens": 7
+      },
+      {
+        "language": "js",
+        "tokens": 2
+      },
+      {
+        "language": "text/javascript",
+        "tokens": 2
+      },
+      {
+        "language": "react",
+        "tokens": 6
+      },
+      {
+        "language": "obj-c",
+        "tokens": 5
+      },
+      {
+        "language": "objc",
+        "tokens": 5
+      },
+      {
+        "language": "matlab",
+        "tokens": 7
+      },
+      {
+        "language": "asciiarmor",
+        "tokens": 2
+      },
+      {
+        "language": "pgp-keys",
+        "tokens": 2
+      },
+      {
+        "language": "ini",
+        "tokens": 2
+      },
+      {
+        "language": "rlang",
+        "tokens": 1
+      },
+      {
+        "language": "r-lang",
+        "tokens": 1
+      },
+      {
+        "language": "restructuredtext",
+        "tokens": 7
+      },
+      {
+        "language": "sh",
+        "tokens": 2
+      },
+      {
+        "language": "bash",
+        "tokens": 2
+      },
+      {
+        "language": "wiki",
+        "tokens": 2
+      },
+      {
+        "language": "tikiwiki",
+        "tokens": 2
+      },
+      {
+        "language": "tiki-wiki",
+        "tokens": 2
+      },
+      {
+        "language": "basic",
+        "tokens": 2
+      },
+      {
+        "language": "vue.js",
+        "tokens": 8
+      },
+      {
+        "language": "vue-template",
+        "tokens": 8
+      },
+      {
+        "language": "url",
+        "tokens": 14
+      },
+      {
+        "language": "modelica",
+        "tokens": 8
+      },
+      {
+        "language": "batch",
+        "tokens": 2
+      },
+      {
+        "language": "docker",
+        "tokens": 1
+      },
+      {
+        "language": "py",
+        "tokens": 2
+      },
+      {
+        "language": "ts",
+        "tokens": 4
+      },
+      {
+        "language": "ps1",
+        "tokens": 2
+      },
+      {
+        "language": "customunknown",
+        "tokens": 0
+      }
+    ],
+    "activeTokens": {
+      "javascript": 2,
+      "python": 4,
+      "rust": 4,
+      "sql": 2,
+      "c++": 4,
+      "c#": 5,
+      "json": 2,
+      "powershell": 3,
+      "html": 5,
+      "yaml": 1,
+      "typescript": 3,
+      "shell": 1,
+      "abap": 5,
+      "assembly": 4,
+      "vue": 4,
+      "go": 3,
+      "java": 4,
+      "xml": 4,
+      "css": 1,
+      "php": 4,
+      "toml": 2,
+      "jsx": 3,
+      "markdown": 4
+    }
+  },
+  "exports": {
+    "run": "181511-537",
+    "checks": {
+      "publication": {
+        "ok": true,
+        "metrics": {
+          "pages": 1,
+          "points": [
+            612.0,
+            792.0
+          ]
+        }
+      },
+      "a4": {
+        "ok": true,
+        "metrics": {
+          "sheets_mm": [
+            [
+              209.9,
+              297.0
+            ],
+            [
+              209.9,
+              297.0
+            ],
+            [
+              209.9,
+              297.0
+            ],
+            [
+              209.9,
+              297.0
+            ]
+          ],
+          "footer_pages": 4,
+          "images": 11,
+          "text_length": 652
+        }
+      },
+      "landscape": {
+        "ok": true,
+        "metrics": {
+          "sheets_mm": [
+            [
+              209.9,
+              148.2
+            ],
+            [
+              209.9,
+              148.2
+            ],
+            [
+              209.9,
+              148.2
+            ],
+            [
+              209.9,
+              148.2
+            ],
+            [
+              209.9,
+              148.2
+            ],
+            [
+              209.9,
+              148.2
+            ],
+            [
+              209.9,
+              148.2
+            ]
+          ],
+          "footer_pages": 7,
+          "images": 11,
+          "text_length": 697
+        }
+      },
+      "word": {
+        "ok": true,
+        "metrics": {
+          "paragraphs": 30,
+          "styles": 7,
+          "tables": 1,
+          "images": 7
+        }
+      },
+      "epub": {
+        "ok": true,
+        "metrics": {
+          "entries": 10,
+          "media": 4
+        }
+      },
+      "odt": {
+        "ok": true,
+        "metrics": {
+          "entries": 9,
+          "media": 4
+        }
+      },
+      "html": {
+        "ok": true,
+        "metrics": {
+          "images": 5,
+          "math": 3,
+          "tokens": 65
+        }
+      },
+      "plain": {
+        "ok": true,
+        "metrics": {
+          "images": 4,
+          "math": 3,
+          "tokens": 0
+        }
+      },
+      "png": {
+        "ok": true,
+        "metrics": {
+          "pixels": [
+            1024,
+            3103
+          ]
+        }
+      },
+      "tex": {
+        "ok": true,
+        "metrics": {
+          "reader": "pandoc latex",
+          "characters": 913,
+          "warning": true
+        }
+      },
+      "rst": {
+        "ok": true,
+        "metrics": {
+          "reader": "pandoc rst",
+          "characters": 956,
+          "warning": true
+        }
+      },
+      "wiki": {
+        "ok": true,
+        "metrics": {
+          "reader": "pandoc mediawiki",
+          "characters": 956,
+          "warning": true
+        }
+      },
+      "textile": {
+        "ok": true,
+        "metrics": {
+          "reader": "pandoc textile",
+          "characters": 962,
+          "warning": false
+        }
+      },
+      "rtf": {
+        "ok": true,
+        "metrics": {
+          "reader": "pandoc rtf",
+          "characters": 758,
+          "warning": false
+        }
+      },
+      "opml": {
+        "ok": true,
+        "metrics": {
+          "reader": "pandoc opml",
+          "characters": 1025,
+          "warning": true
+        }
+      }
+    }
+  },
+  "rustByName": {
+    "storage::convert::tests::rejects_wrong_format_and_options": [
+      {
+        "log": "rust-040",
+        "ok": true
+      }
+    ],
+    "storage::ops::tests::explicit_reopen_roundtrips": [
+      {
+        "log": "rust-040",
+        "ok": true
+      }
+    ],
+    "storage::tests::malformed_binary_or_unrepresentable_input_never_replaces_a_document": [
+      {
+        "log": "rust-040",
+        "ok": true
+      }
+    ],
+    "storage::tests::search_modes_and_filters_preserve_utf16_offsets": [
+      {
+        "log": "rust-040",
+        "ok": true
+      },
+      {
+        "log": "rust-040-finish",
+        "ok": true
+      }
+    ],
+    "storage::tests::two_tabs_cannot_both_commit_from_the_same_stamp": [
+      {
+        "log": "rust-040",
+        "ok": true
+      }
+    ],
+    "storage::tests::only_valid_recovery_snapshots_commit_and_late_writes_do_not_rollback": [
+      {
+        "log": "rust-040",
+        "ok": true
+      }
+    ],
+    "storage::tests::export_limits_and_extension_checks_prevent_accidental_overwrite": [
+      {
+        "log": "rust-040",
+        "ok": true
+      }
+    ],
+    "storage::ops::tests::safe_move_preserves_existing_files_and_rejects_stale_edits": [
+      {
+        "log": "rust-040",
+        "ok": true
+      }
+    ],
+    "storage::tests::named_media_folder_and_escaped_references": [
+      {
+        "log": "rust-040",
+        "ok": true
+      },
+      {
+        "log": "rust-040-finish",
+        "ok": true
+      }
+    ],
+    "storage::tests::conflicts_preserve_modified_and_deleted_files_until_explicit_overwrite": [
+      {
+        "log": "rust-040",
+        "ok": true
+      }
+    ],
+    "storage::tests::file_tree_and_search_use_one_based_lines_and_bounded_utf8_excerpts": [
+      {
+        "log": "rust-040",
+        "ok": true
+      },
+      {
+        "log": "rust-040-complete",
+        "ok": true
+      },
+      {
+        "log": "rust-040-finish",
+        "ok": true
+      }
+    ],
+    "storage::tests::image_import_and_path_containment": [
+      {
+        "log": "rust-040",
+        "ok": true
+      },
+      {
+        "log": "rust-040-finish",
+        "ok": true
+      }
+    ],
+    "storage::tests::round_trip_encoded_documents_and_unicode_paths": [
+      {
+        "log": "rust-040",
+        "ok": true
+      }
+    ],
+    "storage::convert::tests::available_pandoc_formats": [
+      {
+        "log": "rust-040",
+        "ok": false
+      },
+      {
+        "log": "pandoc-040",
+        "ok": true
+      }
+    ],
+    "storage::ops::tests::creating_in_tree_never_overwrites_or_escapes": [
+      {
+        "log": "rust-040-complete",
+        "ok": true
+      }
+    ],
+    "storage::ops::tests::image_operations_are_scoped_and_check_content": [
+      {
+        "log": "rust-040-complete",
+        "ok": true
+      },
+      {
+        "log": "rust-040-finish",
+        "ok": true
+      },
+      {
+        "log": "rust-040-image",
+        "ok": true
+      }
+    ],
+    "storage::net_images::tests::check_picture_destinations_without_network": [
+      {
+        "log": "rust-040-finish",
+        "ok": true
+      }
+    ],
+    "storage::ops::linked_documents_do_not_create_or_replace_files": [
+      {
+        "log": "rust-040-finish",
+        "ok": true
+      },
+      {
+        "log": "rust-040-filing",
+        "ok": true
+      }
+    ],
+    "storage::tests::scoped_media_is_local_and_type_checked": [
+      {
+        "log": "rust-040-finish",
+        "ok": true
+      }
+    ],
+    "storage::tests::launch_targets_handle_imports_and_editor_positions": [
+      {
+        "log": "rust-040-finish",
+        "ok": true
+      }
+    ],
+    "storage::net_images::tests::picgo_loopback_uses_one_local_sample_only": [
+      {
+        "log": "rust-040-finish",
+        "ok": true
+      }
+    ],
+    "storage::vector::tests::static_vector_accepts_paths_and_labels_only": [
+      {
+        "log": "rust-040-filing",
+        "ok": true
+      }
+    ],
+    "storage::ops::dropped_links_are_relative_and_keep_attachments_inert": [
+      {
+        "log": "rust-040-filing",
+        "ok": true
+      }
+    ]
+  }
+}
