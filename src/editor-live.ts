@@ -1,13 +1,64 @@
-import { StateEffect, StateField, type EditorState, type Range } from '@codemirror/state'
-import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { Prec, StateEffect, StateField, type EditorState, type Range } from '@codemirror/state'
+import {
+  Decoration,
+  EditorView,
+  ViewPlugin,
+  keymap,
+  type DecorationSet,
+  type ViewUpdate,
+} from '@codemirror/view'
 import { syntaxTree } from '@codemirror/language'
 import type { MarkdownConfig } from '@lezer/markdown'
 import { Fragment, TableGrid, TaskBox } from './editor-widgets'
+import { formulaPreview } from './live-formula'
+
+const underline = { resolve: 'Underline' }
+const mathOpener = /^(?:\$\$|\\\[)[ \t]*$/
 
 // Parsing math as Markdown inline nodes avoids matching dollar signs in code.
 export const extraSyntax: MarkdownConfig = {
-  defineNodes: ['InlineFormula', 'TextMark'],
+  defineNodes: ['InlineFormula', 'TextMark', 'Underline', { name: 'BlockMath', block: true }],
+  parseBlock: [
+    {
+      name: 'BlockMath',
+      before: 'FencedCode',
+      endLeaf(cx, line) {
+        return cx.depth === 1 && mathOpener.test(line.text)
+      },
+      parse(cx, line) {
+        if (cx.depth !== 1 || !mathOpener.test(line.text)) return false
+        const from = cx.lineStart
+        const closing = line.text[0] === '$' ? '$$' : '\\]'
+        let to = from + line.text.length
+        // Leave the next paragraph intact when the user has only typed an opener.
+        while (cx.nextLine()) {
+          const text = line.text.trimEnd()
+          if (cx.lineStart - from > 65536 || (!text && !cx.peekLine().trimEnd().endsWith(closing))) break
+          if (/^(?:#{1,6}\s|~{3,}|\x60{3,})/.test(text)) break
+          to = cx.lineStart + line.text.length
+          if (text.endsWith(closing)) {
+            cx.nextLine()
+            break
+          }
+        }
+        cx.addElement(cx.elt('BlockMath', from, to))
+        return true
+      },
+    },
+  ],
   parseInline: [
+    {
+      name: 'Underline',
+      before: 'HTMLTag',
+      parse(cx, next, pos) {
+        if (next !== 60) return -1
+        if (cx.slice(pos, pos + 3).toLowerCase() === '<u>')
+          return cx.addDelimiter(underline, pos, pos + 3, true, false)
+        if (cx.slice(pos, pos + 4).toLowerCase() === '</u>')
+          return cx.addDelimiter(underline, pos, pos + 4, false, true)
+        return -1
+      },
+    },
     {
       name: 'FormulaOrMark',
       before: 'Escape',
@@ -104,11 +155,38 @@ const wrapped: Record<string, [string, number]> = {
   Superscript: ['sup', 1],
   TextMark: ['mark', 2],
   InlineCode: ['code', 1],
+  Underline: ['underline', 3],
 }
+
+const hiddenSyntax = Decoration.replace({ ifMask: true })
+
+// Move over hidden delimiters as a unit, without turning their neighbours
+// into atomic ranges for Backspace, unwrapping or selecting source text.
+function crossMarker(view: EditorView, decorations: DecorationSet, direction: 1 | -1) {
+  const { main, ranges } = view.state.selection
+  if (view.compositionStarted || ranges.length !== 1 || !main.empty) return false
+  const { head } = main
+  let target = head
+  decorations.between(Math.max(0, head - 1), Math.min(view.state.doc.length, head + 1), (from, to, value) => {
+    if (
+      !value.spec.ifMask ||
+      (from === view.state.doc.lineAt(from).from &&
+        /^(?:#{1,6}|>|[-+*])\s/.test(view.state.sliceDoc(from, to)))
+    )
+      return
+    if (direction === 1 && head === from) target = to
+    if (direction === -1 && head === to) target = from
+  })
+  if (target === head || Math.abs(target - head) < 2) return false
+  view.dispatch({ selection: { anchor: target }, scrollIntoView: true, userEvent: 'select' })
+  return true
+}
+
 function build(state: EditorState, path: string | null): DecorationSet {
   const result: Range<Decoration>[] = []
   const { doc, selection } = state
   const active = (from: number, to: number) => selection.ranges.some((r) => r.to > from && r.from < to)
+  const inBlock = (from: number, to: number) => selection.ranges.some((r) => r.to >= from && r.from <= to)
   const addLine = (at: number, style: string) => {
     result.push(Decoration.line({ class: 'if-' + style }).range(doc.lineAt(at).from))
   }
@@ -116,7 +194,7 @@ function build(state: EditorState, path: string | null): DecorationSet {
     if (from < to) result.push(Decoration.mark({ class: 'if-' + style }).range(from, to))
   }
   const mask = (from: number, to: number) => {
-    if (from < to) result.push(Decoration.replace({}).range(from, to))
+    if (from < to) result.push(hiddenSyntax.range(from, to))
   }
   const show = (from: number, to: number, block: boolean, context?: string) => {
     const text = state.sliceDoc(from, to)
@@ -128,6 +206,21 @@ function build(state: EditorState, path: string | null): DecorationSet {
     )
   }
   const span = doc.length < threshold ? { from: 0, to: doc.length } : state.field(windowBand)
+  const firstLine = doc.lineAt(Math.min(doc.length, span.from)).number
+  const lastLine = doc.lineAt(Math.min(doc.length, span.to)).number
+  const lit = new Set<number>()
+  const light = (from: number, to: number) => {
+    const first = Math.max(doc.lineAt(from).number, firstLine)
+    const last = Math.min(doc.lineAt(to).number, lastLine)
+    for (let n = first; n <= last; n++)
+      if (!lit.has(n)) {
+        lit.add(n)
+        addLine(doc.line(n).from, 'lit')
+      }
+  }
+  // Apply a line decoration even on a completely empty page or new paragraph.
+  // CSS can switch focus mode instantly, without reconfiguring each open tab.
+  for (const range of selection.ranges) light(range.from, range.to)
   let frontEnd = 0
   if (!span.from && doc.line(1).text.trim() === '---') {
     const front = /^---\s*\n(?:[\s\S]*?\:.*?)\n[\s\S]*?^(?:---|\.\.\.)[ \t]*$/m.exec(
@@ -135,8 +228,11 @@ function build(state: EditorState, path: string | null): DecorationSet {
     )
     if (front && front.index === 0) {
       frontEnd = front[0].length
-      if (!active(0, frontEnd)) show(0, frontEnd, true)
-      else for (let n = 1; n <= doc.lineAt(frontEnd).number; n++) addLine(doc.line(n).from, 'raw')
+      if (!inBlock(0, frontEnd)) show(0, frontEnd, true)
+      else {
+        light(0, frontEnd)
+        for (let n = 1; n <= doc.lineAt(frontEnd).number; n++) addLine(doc.line(n).from, 'raw')
+      }
     }
   }
   syntaxTree(state).iterate({
@@ -150,6 +246,7 @@ function build(state: EditorState, path: string | null): DecorationSet {
         b = doc.lineAt(to)
       const solo = from === a.from && to === b.to
       const editing = active(from, to)
+      if (a.number !== b.number && ref.type.is('LeafBlock') && inBlock(from, to)) light(from, to)
       const heading = /^(?:ATX|Setext)Heading([1-6])$/.exec(name)
       if (heading) {
         addLine(from, 'h' + heading[1])
@@ -158,14 +255,15 @@ function build(state: EditorState, path: string | null): DecorationSet {
       if (Object.hasOwn(wrapped, name)) {
         const [style, count] = wrapped[name]
         const n = name === 'InlineCode' ? (ref.node.firstChild?.to ?? from + 1) - from : count
-        mark(from, to, style)
-        if (to - from > n * 2) {
+        const end = name === 'Underline' ? 4 : n
+        if (to - from > n + end) {
+          mark(from + n, to - end, style)
           if (editing) {
             mark(from, from + n, 'syntax')
-            mark(to - n, to, 'syntax')
+            mark(to - end, to, 'syntax')
           } else {
             mask(from, from + n)
-            mask(to - n, to)
+            mask(to - end, to)
           }
         }
         if (name === 'InlineCode') return false
@@ -175,7 +273,7 @@ function build(state: EditorState, path: string | null): DecorationSet {
         case 'HeaderMark': {
           const prefix = state.sliceDoc(from, from + 1) === '#'
           const stop = to + (prefix && /\s/.test(state.sliceDoc(to, Math.min(to + 1, a.to))) ? 1 : 0)
-          if (active(from, stop) || (a.to === to && a.from === from && prefix)) mark(from, to, 'syntax')
+          if (active(from, stop) || (a.to === stop && a.from === from && prefix)) mark(from, to, 'syntax')
           else if (prefix) mask(from, stop)
           else if (from === a.from && from > 0 && !active(from - 1, to)) mask(from - 1, to)
           break
@@ -219,12 +317,15 @@ function build(state: EditorState, path: string | null): DecorationSet {
               addLine(doc.line(i).from, 'raw')
           }
           return false
+        case 'BlockMath':
         case 'FencedCode':
         case 'CodeBlock':
         case 'HorizontalRule': {
           const complete =
-            name !== 'FencedCode' || (a.number !== b.number && ref.node.lastChild?.name === 'CodeMark')
-          if (!editing && complete && (solo || name === 'CodeBlock') && to - from < 120_000) {
+            name === 'BlockMath'
+              ? a.number !== b.number && b.text.trimEnd().endsWith(a.text[0] === '$' ? '$$' : '\\]')
+              : name !== 'FencedCode' || (a.number !== b.number && ref.node.lastChild?.name === 'CodeMark')
+          if (!inBlock(a.from, b.to) && complete && (solo || name === 'CodeBlock') && to - from < 120_000) {
             show(name === 'CodeBlock' ? a.from : from, to, true)
           } else {
             for (
@@ -234,7 +335,10 @@ function build(state: EditorState, path: string | null): DecorationSet {
             ) {
               const at = doc.line(i).from
               addLine(at, 'raw')
-              if (name === 'FencedCode' && (i === a.number || (complete && i === b.number)))
+              if (
+                (name === 'FencedCode' || name === 'BlockMath') &&
+                (i === a.number || (complete && i === b.number))
+              )
                 addLine(at, 'fence')
             }
           }
@@ -253,7 +357,8 @@ function build(state: EditorState, path: string | null): DecorationSet {
           }
           if (name === 'Link' && !ref.node.getChild('URL')) return false
           const block = solo && (name === 'Image' || (name === 'InlineFormula' && /^(\$\$|\\\[)/.test(text)))
-          if (!editing && (a.number === b.number || block)) show(from, to, block)
+          if (!(block ? inBlock(from, to) : editing) && (a.number === b.number || block))
+            show(from, to, block)
           else mark(from, to, name === 'InlineFormula' ? 'code' : 'link')
           return false
         }
@@ -266,22 +371,30 @@ function build(state: EditorState, path: string | null): DecorationSet {
 export const redraw = () => reset.of(undefined)
 
 export function live(getPath: () => string | null) {
+  const field = StateField.define<DecorationSet>({
+    create: (state) => build(state, getPath()),
+    update(previous, tr) {
+      if (
+        tr.docChanged ||
+        tr.selection ||
+        tr.effects.some((e) => e.is(reset) || e.is(viewport)) ||
+        syntaxTree(tr.startState) !== syntaxTree(tr.state)
+      )
+        return build(tr.state, getPath())
+      return previous
+    },
+    provide: (field) => EditorView.decorations.from(field),
+  })
   return [
     windowBand,
     trackViewport,
-    StateField.define<DecorationSet>({
-      create: (state) => build(state, getPath()),
-      update(previous, tr) {
-        if (
-          tr.docChanged ||
-          tr.selection ||
-          tr.effects.some((e) => e.is(reset) || e.is(viewport)) ||
-          syntaxTree(tr.startState) !== syntaxTree(tr.state)
-        )
-          return build(tr.state, getPath())
-        return previous
-      },
-      provide: (field) => EditorView.decorations.from(field),
-    }),
+    field,
+    formulaPreview,
+    Prec.high(
+      keymap.of([
+        { key: 'ArrowLeft', run: (view) => crossMarker(view, view.state.field(field), -1) },
+        { key: 'ArrowRight', run: (view) => crossMarker(view, view.state.field(field), 1) },
+      ]),
+    ),
   ]
 }

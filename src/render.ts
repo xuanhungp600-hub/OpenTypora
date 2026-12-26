@@ -18,6 +18,7 @@ import scala from 'highlight.js/lib/languages/scala'
 import vue from 'highlight.js/lib/languages/xml'
 import katex from 'katex'
 import { readImage } from './bridge'
+import { prefs } from './config'
 import 'katex/dist/katex.min.css'
 import './render.css'
 
@@ -283,6 +284,7 @@ md.core.ruler.push('metadata', (state) => {
 })
 
 const rules = md.renderer.rules
+rules.softbreak = () => (prefs.exportBreaks ? '<br>\n' : '\n')
 rules.math_display = (ts, i) => math(ts[i].content, true) + '\n'
 rules.math_inline = (ts, i) => math(ts[i].content, false)
 rules.frontmatter = (ts, i) => '<pre class="frontmatter">' + escape(ts[i].content) + '</pre>\n'

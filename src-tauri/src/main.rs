@@ -52,6 +52,7 @@ fn main() {
             storage::save_doc,
             storage::doc_stamp,
             storage::list_dir,
+            storage::list_documents,
             storage::search_folder,
             storage::read_image,
             storage::import_image,

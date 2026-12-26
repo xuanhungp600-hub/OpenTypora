@@ -1,6 +1,6 @@
 import { EditorView, WidgetType } from '@codemirror/view'
 import { render, renderInline, enhance } from './render'
-import { changeCell, parseTable, reshape, type Operation } from './editor-table'
+import { editCell, parseTable, reshape, type Operation } from './editor-table'
 
 function reveal(view: EditorView, anchor: number) {
   view.dispatch({ selection: { anchor }, scrollIntoView: true, userEvent: 'select.pointer' })
@@ -104,99 +104,13 @@ const operations = [
   ['add-col', '＋列', '在右侧插入一列'],
   ['drop-row', '−行', '删除当前行'],
   ['drop-col', '−列', '删除当前列'],
+  ['move-up', '↑', '上移正文行 · Ctrl + Shift + ↑'],
+  ['move-down', '↓', '下移正文行 · Ctrl + Shift + ↓'],
+  ['move-left', '←', '左移当前列 · Ctrl + Shift + ←'],
+  ['move-right', '→', '右移当前列 · Ctrl + Shift + →'],
   ['align', '对齐', '切换当前列的左对齐、居中、右对齐'],
   ['edit', '‹/›', '编辑表格源码'],
 ] as const
-
-// This input lives outside the contenteditable. Rebuilding the Markdown table
-// underneath it must not interrupt native IME composition or the input caret.
-function editCell(view: EditorView, from: number, initial: string, row: number, col: number) {
-  const host = view.dom
-  const cellSelector = '.if-grid[data-from="' + from + '"] [data-pos="' + row + '-' + col + '"]'
-  const locate = () => host.querySelector<HTMLElement>(cellSelector)
-  const current = locate()
-  if (!current) return
-  const field = document.createElement('input')
-  field.className = 'if-cell'
-  field.setAttribute('aria-label', '表格第 ' + (row + 1) + ' 行第 ' + (col + 1) + ' 列')
-  field.value = parseTable(initial).rows[row][col].replace(/\\\|/g, '|')
-  field.autocomplete = 'off'
-  host.appendChild(field)
-  let source = initial
-  function positionField() {
-    const cell = locate()
-    if (!cell || field.parentNode !== host) return field.remove()
-    const rect = cell.getBoundingClientRect()
-    Object.assign(field.style, {
-      top: rect.top + 'px',
-      left: rect.left + 'px',
-      width: rect.width + 'px',
-      height: rect.height + 'px',
-      textAlign: getComputedStyle(cell).textAlign,
-    })
-    cell.classList.add('if-chosen')
-  }
-  // Comparing the actual range protects against external updates (e.g. undo).
-  const valid = () => view.state.sliceDoc(from, from + source.length) === source
-  function commit(next: string, event: string) {
-    if (!valid()) return field.blur()
-    if (next === source) return
-    const old = source
-    source = next
-    let start = 0,
-      end = 0
-    while (start < old.length && old[start] === next[start]) start++
-    while (
-      end < Math.min(old.length, next.length) - start &&
-      old[old.length - 1 - end] === next[next.length - 1 - end]
-    )
-      end++
-    view.dispatch({
-      changes: {
-        from: from + start,
-        to: from + old.length - end,
-        insert: next.slice(start, next.length - end),
-      },
-      userEvent: event,
-    })
-    positionField()
-  }
-  field.oninput = () => commit(changeCell(source, row, col, field.value), 'input.type')
-  field.onkeydown = (event) => {
-    if (event.isComposing || !['Tab', 'Enter', 'Escape'].includes(event.key)) return
-    event.preventDefault()
-    event.stopPropagation()
-    if (event.key === 'Escape' || !valid()) {
-      if (valid()) commit(initial, 'input.cancel')
-      field.blur()
-      view.focus()
-      return
-    }
-    const grid = parseTable(source)
-    const step = event.shiftKey ? -1 : 1
-    const width = grid.align.length
-    const index = row * width + col + step * (event.key === 'Tab' ? 1 : width)
-    if (index < 0) {
-      field.blur()
-      view.focus()
-      return
-    }
-    if (index >= width * grid.rows.length) commit(reshape(grid, row, col, 'add-row').source, 'input.table')
-    field.blur()
-    editCell(view, from, source, Math.floor(index / width), index % width)
-  }
-  const close = () => field.blur()
-  field.onblur = () => {
-    field.remove()
-    window.removeEventListener('resize', close)
-    view.scrollDOM.removeEventListener('scroll', close)
-  }
-  positionField()
-  field.focus({ preventScroll: true })
-  field.select()
-  window.addEventListener('resize', close)
-  view.scrollDOM.addEventListener('scroll', close)
-}
 
 export class TableGrid extends WidgetType {
   constructor(
@@ -227,7 +141,7 @@ export class TableGrid extends WidgetType {
         const cell = document.createElement(r ? 'td' : 'th')
         cell.innerHTML = renderInline(markdown)
         cell.dataset.pos = r + '-' + c
-        cell.title = '单击编辑 · Tab 移至下一格 · Enter 移至下一行'
+        cell.title = '单击编辑 · Tab 下一格 · Enter 下一行 · Ctrl + Enter 插入行'
         const style = align[c]
         cell.style.textAlign = style.endsWith(':') ? (style.startsWith(':') ? 'center' : 'right') : 'left'
         cell.onmousedown = (event) => {
@@ -245,6 +159,7 @@ export class TableGrid extends WidgetType {
       button.dataset.action = action
       button.textContent = label
       button.title = title
+      button.setAttribute('aria-label', title)
       button.disabled =
         (action === 'drop-row' && rows.length < 2) || (action === 'drop-col' && align.length < 2)
       button.onmousedown = (event) => {
@@ -262,7 +177,11 @@ export class TableGrid extends WidgetType {
       }
       tools.appendChild(button)
     }
-    root.append(tools, table)
+    const scroller = document.createElement('div')
+    scroller.className = 'if-grid-scroll'
+    table.style.minWidth = align.length * 6 + 'em'
+    scroller.appendChild(table)
+    root.append(tools, scroller)
     hydrate(root, view, this.path)
     return root
   }

@@ -22,6 +22,12 @@ import {
   Copy,
   Check,
   Bold,
+  Underline,
+  Eraser,
+  FileSearch,
+  AlignVerticalJustifyCenter,
+  IndentIncrease,
+  IndentDecrease,
   Italic,
   Strikethrough,
   Code,
@@ -87,6 +93,14 @@ const icons: Record<string, IconNode> = {
   copy: Copy,
   check: Check,
   bold: Bold,
+  underline: Underline,
+  clearFormat: Eraser,
+  quick: FileSearch,
+  typewriter: AlignVerticalJustifyCenter,
+  indent: IndentIncrease,
+  outdent: IndentDecrease,
+  writing: PencilLine,
+  copyMarkdown: Copy,
   italic: Italic,
   strike: Strikethrough,
   code: Code,
@@ -198,6 +212,7 @@ export function panel(title: string, html: string, actions: string[][] = [], wid
   dialog.className = wide ? 'wide' : ''
   dialog.innerHTML = `<form method="dialog"><div class="dialogTitle">${esc(title)}<button class="dismiss" type="button" title="关闭">${icon('close', 18)}</button></div><div class="dialogMain">${html}</div>${actions.length ? `<div class="choices">${actions.map(([k, n, style]) => `<button value="${esc(k)}" class="${style || ''}">${esc(n)}</button>`).join('')}</div>` : ''}</form>`
   $('.dismiss', dialog).onclick = () => dialog.close('')
+  for (const b of $$('.choices button:not(.primary)', dialog)) b.setAttribute('formnovalidate', '')
   dialog.returnValue = ''
   dialog.showModal()
   $('input[autofocus]', dialog)?.focus()

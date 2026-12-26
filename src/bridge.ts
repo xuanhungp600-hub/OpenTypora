@@ -37,6 +37,7 @@ export interface Hit {
 export const readImage = (src: string, path: string | null) => invoke<string>('read_image', { src, path })
 export const readDoc = (path: string) => invoke<Disk>('read_doc', { path })
 export const listDir = (path: string) => invoke<Entry[]>('list_dir', { path })
+export const listDocuments = (path: string) => invoke<string[]>('list_documents', { path })
 export const findAll = (path: string, query: string, caseSensitive: boolean) =>
   invoke<Hit[]>('search_folder', { path, query, caseSensitive })
 export const filename = (p: string) => p.split(/[\\/]/).pop() || p

@@ -760,6 +760,117 @@ dialog.wide {
 .focus :is(#side, #top, #tools, #tabRow, footer) {
   display: none !important;
 }
+.typewriter #pages {
+  container-type: size;
+}
+.typewriter #pages .ink-writer .cm-content {
+  padding-block: calc(50cqh - 0.9em);
+}
+.typewriter #typeToggle {
+  color: var(--accent);
+  background: var(--soft);
+}
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  color: var(--ink);
+}
+.cm-editor .cm-tooltip-autocomplete > ul {
+  font: 13px/1.9 var(--ui);
+  padding: 4px;
+  max-height: 216px;
+}
+.cm-editor .cm-tooltip-autocomplete > ul > li {
+  border-radius: 5px;
+  padding: 2px 10px;
+}
+.cm-editor .cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--soft);
+  color: var(--accent);
+}
+#articleFilter {
+  width: 100%;
+  margin-bottom: 9px;
+}
+.articleEntry {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: stretch;
+  flex-direction: column;
+  height: auto;
+  gap: 2px;
+  padding: 9px;
+}
+.articleEntry > * {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.articleEntry small,
+.quick small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+#commands.quick button {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1px;
+  height: auto;
+  padding: 7px 12px;
+}
+#commands.quick small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#commands.quick button.active {
+  color: var(--accent);
+}
+.tableSize {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin: 8px 0 16px;
+}
+.tableSize input {
+  width: 100%;
+  margin-top: 6px;
+}
+.linkFields label {
+  display: block;
+  margin: 8px 0 14px;
+}
+.linkFields input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+#sizeGrid {
+  display: grid;
+  gap: 3px;
+  grid-template-columns: repeat(10, 1fr);
+}
+#sizeGrid button {
+  background: var(--rail);
+  height: 20px;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+}
+#sizeGrid button.chosen {
+  background: var(--soft);
+  border-color: var(--accent);
+}
+#sizeLabel {
+  display: block;
+  margin: 10px 0 0;
+  color: var(--muted);
+  text-align: center;
+}
 .drop #desk {
   outline: 3px dashed var(--accent);
   outline-offset: -5px;

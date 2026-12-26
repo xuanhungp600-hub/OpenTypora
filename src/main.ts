@@ -11,6 +11,7 @@ import {
   filename,
   folder,
   extensions,
+  listDocuments,
   readImage,
   to64,
   nativeOnly,
@@ -58,13 +59,19 @@ import {
 import { refresh, outline, choose, mark, initSide } from './side'
 import { render, enhance, headings } from './render'
 
+import { completionStatus } from '@codemirror/autocomplete'
+import { findNext, findPrevious } from '@codemirror/search'
+import { centerCaret } from './assist'
+import { linkEditor, tablePicker } from './insert'
+import { copyMarkdown, onCopy, onPaste } from './clipboard'
+
 const win = desktop ? getCurrentWindow() : null
 let mode: 'source' | 'preview' | 'edit' = 'edit',
   busy = false,
   closing = false
 let timer = 0,
   words = '',
-  previewId = 0
+  plainPasteUntil = 0
 const bar = $('#tabs')
 const go = (name: string) => void run(name).catch(error)
 const formatCommands = [
@@ -75,6 +82,7 @@ const formatCommands = [
   '-',
   'bold',
   'italic',
+  'underline',
   'strike',
   'highlight',
   'code',
@@ -124,6 +132,10 @@ function chrome() {
     )
     .join('')
   $('#tools').hidden = !prefs.toolbar || mode === 'preview'
+  if (current) {
+    if (mode === 'preview') reveal()
+    else centerCaret(current.writer.view)
+  }
   refresh()
 }
 function tabBar() {
@@ -173,6 +185,10 @@ function status() {
       )
   $('#rightStatus').innerHTML =
     `<button data-cmd="goto" id="position"></button><button data-menu="编码">${esc(t.encoding) + (t.bom ? ' BOM' : '')}</button><button data-menu="换行">${esc(t.eol)}</button>${button('toolbar', '显示或隐藏格式栏', 'toolbar')}${button('settings', '偏好设置')}`
+  $('#rightStatus').insertAdjacentHTML(
+    'afterbegin',
+    `<button data-cmd="typewriter" id="typeToggle" title="${esc(caption('typewriter'))}" aria-label="打字机模式">${icon('typewriter')}</button>`,
+  )
   cursor()
 }
 function cursor() {
@@ -205,13 +221,19 @@ function reveal() {
     node.className = 'prose'
     node.innerHTML = render(current.text)
     preview.replaceChildren(node)
-    preview.scrollTop = 0
+    const state = current.writer.view.state
+    const line = state.doc.lineAt(state.selection.main.head).number
+    const h = headings(current.text).findLast((item) => item.line <= line)
+    const anchor = h ? node.querySelector('#' + CSS.escape(h.id)) : null
+    if (anchor) anchor.scrollIntoView({ block: 'start' })
+    else preview.scrollTop = 0
     enhance(node, current.path).catch(error)
   } else {
     preview.replaceChildren()
     current.writer.setSource(mode === 'source')
     current.writer.view.requestMeasure()
     current.writer.focus()
+    centerCaret(current.writer.view)
   }
 }
 function goto(line: number) {
@@ -235,7 +257,11 @@ function menuList(ids: string[]) {
   return ids
     .map((id) => {
       if (id === '-') return '<hr>'
-      const selected = mode === id || (id === 'sidebar' && prefs.side) || (id === 'toolbar' && prefs.toolbar)
+      const selected =
+        mode === id ||
+        (id === 'sidebar' && prefs.side) ||
+        (id === 'toolbar' && prefs.toolbar) ||
+        (id === 'typewriter' && prefs.typewriter)
       return `<button data-cmd="${esc(id)}"><i>${icon(selected ? 'check' : id, 15)}</i><span>${esc(names[id] || id)}</span><kbd>${esc(shortcuts[id] || '')}</kbd></button>`
     })
     .join('')
@@ -252,28 +278,57 @@ function openMenu(anchor: HTMLElement) {
     showPopup(anchor, choices.map((k) => `<button data-cmd="${menu}.${k}">${k}</button>`).join(''))
   } else showPopup(anchor, menuList(menu === '导出' ? ['pdf', 'html', 'docx', 'print'] : menus[menu]))
 }
-async function chooser(recent = false) {
+async function chooser(recent = false, quick = false) {
   const done = panel(
-    recent ? '最近打开' : '命令面板',
+    quick ? '快速打开' : recent ? '最近打开' : '命令面板',
     '<input id="query" type="search" placeholder="输入关键词…" autofocus><div id="commands"></div>',
   )
   const search = $<HTMLInputElement>('#query')
   const list = $('#commands')
+  const paths = [...new Set([...tabs.flatMap((t) => (t.path ? [t.path] : [])), ...prefs.recent])]
+  if (quick) {
+    search.placeholder = '搜索文件名或路径…'
+    list.classList.add('quick')
+  }
   let index = 0
   const filter = () => {
-    const values = recent ? prefs.recent.map((v, i) => ['recent.' + i, v]) : Object.entries(names)
+    const query = search.value.trim().toLowerCase()
+    const values = quick
+      ? paths.map((v, i) => ['file.' + i, v])
+      : recent
+        ? prefs.recent.map((v, i) => ['recent.' + i, v])
+        : Object.entries(names)
     list.innerHTML =
       values
-        .filter(([k, v]) => (k + ' ' + v).toLowerCase().includes(search.value.trim().toLowerCase()))
-        .map(
-          ([k, v]) =>
-            `<button value="${esc(k)}" title="${esc(v)}"><span>${esc(v)}</span><kbd>${esc(keys()[k] || '')}</kbd></button>`,
+        .filter(([k, v]) =>
+          query.split(/\s+/).every((part) => (quick ? v : k + ' ' + v).toLowerCase().includes(part)),
+        )
+        .sort((a, b) =>
+          quick && query
+            ? Number(filename(b[1]).toLowerCase().startsWith(query)) -
+              Number(filename(a[1]).toLowerCase().startsWith(query))
+            : 0,
+        )
+        .slice(0, 150)
+        .map(([k, v]) =>
+          quick
+            ? `<button value="${k}" title="${esc(v)}"><span>${esc(filename(v))}</span><small>${esc(folder(v))}</small></button>`
+            : `<button value="${esc(k)}" title="${esc(v)}"><span>${esc(v)}</span><kbd>${esc(keys()[k] || '')}</kbd></button>`,
         )
         .join('') || '<p class="empty">没有匹配项</p>'
     index = 0
     list.firstElementChild?.classList.add('active')
   }
   filter()
+  if (quick && root)
+    listDocuments(root)
+      .then((items) => {
+        if (!search.isConnected || !dialog.open) return
+        const existing = new Set(paths.map((p) => p.toLowerCase()))
+        paths.push(...items.filter((p) => !existing.has(p.toLowerCase())))
+        filter()
+      })
+      .catch(error)
   search.oninput = filter
   search.onkeydown = (e) => {
     if (e.isComposing) return
@@ -292,7 +347,9 @@ async function chooser(recent = false) {
     }
   }
   const action = await done
-  if (action) go(action)
+  if (action.startsWith('file.')) await load(paths[Number(action.slice(5))])
+  else if (action) go(action)
+  else if (mode !== 'preview') current.writer.focus()
 }
 async function exportFile(kind: 'pdf' | 'docx' | 'html' | 'print') {
   if (busy) return
@@ -418,6 +475,14 @@ async function run(id: string) {
       return saveDoc(t)
     case 'saveAs':
       return saveDoc(t, true)
+    case 'quick':
+      return chooser(false, true)
+    case 'copyMarkdown':
+      return copyMarkdown(t.writer.view)
+    case 'nextMatch':
+    case 'prevMatch':
+      if (mode === 'preview') changeMode('edit')
+      return (id === 'nextMatch' ? findNext : findPrevious)(t.writer.view)
     case 'saveAll':
       return saveAll()
     case 'reload':
@@ -441,6 +506,7 @@ async function run(id: string) {
     case 'recent':
     case 'command':
       return chooser(id === 'recent')
+    case 'writing':
     case 'settings':
     case 'theme':
     case 'keys':
@@ -459,6 +525,7 @@ async function run(id: string) {
       apply()
       chrome()
       return
+    case 'articles':
     case 'files':
     case 'outline':
     case 'search':
@@ -472,8 +539,18 @@ async function run(id: string) {
       apply()
       return
     case 'focus':
+      if (mode === 'preview') changeMode('edit')
       $('#leave').hidden = !document.body.classList.toggle('focus')
-      if (mode !== 'preview') t.writer.focus()
+      t.writer.focus()
+      centerCaret(t.writer.view)
+      return
+    case 'typewriter':
+      if (mode === 'preview') changeMode('edit')
+      prefs.typewriter = !prefs.typewriter
+      apply()
+      t.writer.focus()
+      centerCaret(t.writer.view, true)
+      toast(prefs.typewriter ? '打字机模式已开启' : '打字机模式已关闭')
       return
     case 'full':
       if (win) await win.setFullscreen(!(await win.isFullscreen()))
@@ -484,7 +561,7 @@ async function run(id: string) {
     case 'about':
       return panel(
         '关于墨栖',
-        '<h2>InkFold 0.1.0</h2><p>一款本地优先的 Markdown 编辑器。</p><p>Rust · Tauri · CodeMirror · MIT 许可证</p><p>© 2026 InkFold contributors</p>',
+        '<h2>InkFold 0.2.0</h2><p>一款本地优先的 Markdown 编辑器。</p><p>Rust · Tauri · CodeMirror · MIT 许可证</p><p>© 2026 InkFold contributors</p>',
         [['', '关闭']],
       )
     case 'edit':
@@ -502,22 +579,9 @@ async function run(id: string) {
   const view = t.writer.view
   const { from, to } = view.state.selection.main
   const selection = view.state.sliceDoc(from, to)
-  if (id === 'link') {
-    const url = await promptText(
-      '插入链接',
-      /^https?:\/\//.test(selection) ? selection : '',
-      '网址、相对路径或 #标题',
-    )
-    if (url)
-      insert(
-        '[' +
-          (selection || url).replace(/([\[\]])/g, '\\$1') +
-          '](' +
-          url.replace(/ /g, '%20').replace(/\)/g, '%29') +
-          ')',
-        t,
-      )
-  } else if (id === 'image') {
+  if (id === 'table' && !/[\t\n]/.test(selection)) return tablePicker(view)
+  if (id === 'link') return linkEditor(view)
+  if (id === 'image') {
     nativeOnly()
     const file = await pick('插入图片', ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'avif'])
     if (file) await addPath(file)
@@ -568,8 +632,11 @@ document.addEventListener('click', (e) => {
 document.addEventListener(
   'keydown',
   (e) => {
-    if (e.isComposing || dialog.open || e.metaKey || !current) return
+    if (e.isComposing || e.keyCode === 229 || dialog.open || e.metaKey || !current) return
+    const target = e.target as Element
+    const cell = target.matches('.if-cell')
     if (e.key === 'Escape') {
+      if (cell || target.closest('.cm-search') || completionStatus(current.writer.view.state) === 'active') return
       if (!popup.hidden) hidePopup()
       else if (document.body.classList.contains('focus')) go('focus')
       else if (mode === 'preview') go('edit')
@@ -579,13 +646,40 @@ document.addEventListener(
         })
       return
     }
+    if (!e.ctrlKey && !e.altKey && !/^F\d+$/.test(e.key)) return
     const key = keyName(e)
+    if (key === 'Ctrl+Shift+V') {
+      plainPasteUntil = performance.now() + 600
+      return
+    }
+    if (key === 'Ctrl+V') plainPasteUntil = 0
     if (!key) return
     let command = Object.entries(keys()).find(([_, binding]) => binding === key)?.[0]
     if (key === 'Ctrl+Shift+Z' && !command) command = 'redo'
     if (
-      (e.target as Element).matches('input,textarea,select') &&
-      (!command || ['undo', 'redo', 'selectAll'].includes(command))
+      target.matches('input,textarea,select') &&
+      (!command ||
+        ![
+          'save',
+          'saveAs',
+          'saveAll',
+          'new',
+          'open',
+          'closeTab',
+          'nextTab',
+          'prevTab',
+          'nextMatch',
+          'prevMatch',
+          'find',
+          'replace',
+          'quick',
+          'command',
+          'focus',
+          'full',
+          'typewriter',
+          'preview',
+          'source',
+        ].includes(command))
     )
       return
     if (command) {
@@ -598,9 +692,21 @@ document.addEventListener(
   true,
 )
 document.addEventListener(
+  'copy',
+  (e) => {
+    if (current && mode === 'edit' && !dialog.open && (e.target as Element).closest('.cm-content'))
+      onCopy(e, current.writer.view)
+  },
+  true,
+)
+document.addEventListener(
   'paste',
   (e) => {
     if (dialog.open || mode === 'preview' || !(e.target as Element).closest('.cm-content')) return
+    const plain = performance.now() < plainPasteUntil
+    plainPasteUntil = 0
+    if (current && mode === 'edit' && onPaste(e, current.writer.view, plain)) return
+    if (plain || mode === 'source') return
     const image = Array.from(e.clipboardData?.files || []).find((f) => f.type.startsWith('image/'))
     if (image) {
       e.preventDefault()

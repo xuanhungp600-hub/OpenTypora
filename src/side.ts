@@ -1,7 +1,7 @@
 import { $, $$, esc, icon, button, error } from './ui'
 import { prefs, savePrefs, apply } from './config'
 import { root, current, setRoot, load } from './documents'
-import { listDir, findAll, filename, type Entry } from './bridge'
+import { listDir, listDocuments, findAll, filename } from './bridge'
 import { headings } from './render'
 
 const opened = new Set<string>()
@@ -101,7 +101,7 @@ export function outline() {
 }
 export function mark() {
   if (!current || !prefs.side) return
-  if (prefs.panel === 'files') {
+  if (prefs.panel === 'files' || prefs.panel === 'articles') {
     for (const el of $$('[data-path]', side)) el.classList.toggle('active', el.dataset.path === current.path)
   }
   if (prefs.panel !== 'outline') return
@@ -143,7 +143,11 @@ export function refresh() {
   const id = ++turn
   if (!prefs.side || !current) return
   const active = prefs.panel
-  $('#panels').innerHTML = Object.entries({ files: '文件', outline: '大纲', search: '搜索' })
+  $('#panels').innerHTML = Object.entries({
+    [active === 'articles' ? 'articles' : 'files']: active === 'articles' ? '列表' : '文件',
+    outline: '大纲',
+    search: '搜索',
+  })
     .map(([k, v]) => button(k, v, k, v, k === active ? 'active' : ''))
     .join('')
   $('#sideFoot').innerHTML =
@@ -154,6 +158,44 @@ export function refresh() {
     button('settings', '偏好设置')
   if (active === 'outline') {
     outline()
+    return
+  }
+  if (active === 'articles' && root) {
+    side.innerHTML =
+      '<div class="sideHeader"><span>文档列表</span>' +
+      button('files', '切换到文件树') +
+      '</div><input id="articleFilter" placeholder="按文件名筛选"><div id="articles"></div>'
+    const filter = $<HTMLInputElement>('#articleFilter')
+    listDocuments(root)
+      .then((paths) => {
+        if (turn !== id) return
+        paths.sort((a, b) => filename(a).localeCompare(filename(b), 'zh-CN', { numeric: true }))
+        const paint = () => {
+          const needle = filter.value.trim().toLowerCase()
+          const values = paths.filter((p) => filename(p).toLowerCase().includes(needle))
+          $('#articles').innerHTML =
+            values
+              .slice(0, 500)
+              .map(
+                (p) =>
+                  `<button data-path="${esc(p)}" class="articleEntry" title="${esc(p)}"><strong>${esc(filename(p))}</strong><small>${esc(p.slice(root.length).replace(/^[\\/]/, '') || p)}</small></button>`,
+              )
+              .join('') +
+            (values.length > 500
+              ? '<p class="empty">显示前 500 项，请筛选</p>'
+              : values.length
+                ? ''
+                : '<p class="empty">没有匹配的文档</p>')
+          for (const b of $$('[data-path]', side)) b.onclick = () => void load(b.dataset.path!).catch(error)
+          mark()
+        }
+        filter.oninput = paint
+        filter.onkeydown = (e) => {
+          if (e.key === 'Enter' && !e.isComposing) $('#articles button')?.click()
+        }
+        paint()
+      })
+      .catch(error)
     return
   }
   if (active === 'search') {

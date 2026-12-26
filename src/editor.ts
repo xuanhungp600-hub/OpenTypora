@@ -20,7 +20,9 @@ import {
 } from '@codemirror/language'
 import { search, searchKeymap } from '@codemirror/search'
 import { tags as t } from '@lezer/highlight'
-import { command, writingKeys } from './editor-actions'
+import { command, writingInput, writingKeys } from './editor-actions'
+import { tableEnter } from './editor-table'
+import { writingHints, followCaret } from './assist'
 import { extraSyntax, live, redraw } from './editor-live'
 import './editor.css'
 
@@ -88,7 +90,13 @@ export class Writer {
     onCursor: () => void,
   ) {
     this.path = path
-    this.preview = [live(() => this.path), EditorView.editorAttributes.of({ class: 'if-live' })]
+    this.preview = [
+      live(() => this.path),
+      EditorView.editorAttributes.of({ class: 'if-live' }),
+      writingHints,
+      writingInput,
+      keymap.of([{ key: 'Enter', run: tableEnter }]),
+    ]
     this.view = new EditorView({
       parent,
       doc: text,
@@ -113,9 +121,10 @@ export class Writer {
         history(),
         search({ top: true }),
         syntaxHighlighting(colors),
+        this.mode.of(this.preview),
+        followCaret,
         keymap.of([...writingKeys, ...searchKeymap, ...historyKeymap, ...defaultKeymap]),
         placeholder('开始写作…'),
-        this.mode.of(this.preview),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) onChange(update.state.doc.toString())
           if (update.selectionSet || update.docChanged) onCursor()

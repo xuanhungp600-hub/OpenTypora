@@ -1,53 +1,9 @@
-import { EditorSelection } from '@codemirror/state'
-import { indentWithTab, redo, selectAll, undo } from '@codemirror/commands'
+import { redo, selectAll, undo } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
-import { deleteMarkupBackward, insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown'
-import { syntaxTree } from '@codemirror/language'
 import type { EditorView, KeyBinding } from '@codemirror/view'
-
-const inline: Record<string, string> = {
-  bold: '**',
-  italic: '*',
-  strike: '~~',
-  code: '`',
-  highlight: '==',
-  sub: '~',
-  sup: '^',
-  inlineMath: '$',
-}
-
-function wrap(view: EditorView, token: string) {
-  const { state } = view
-  const edit = state.changeByRange((range) => {
-    const { from, to } = range
-    const content = state.sliceDoc(from, to)
-    const width = token.length
-    if (
-      from >= width &&
-      state.sliceDoc(from - width, from) === token &&
-      state.sliceDoc(to, to + width) === token
-    ) {
-      return {
-        changes: [
-          { from: from - width, to: from },
-          { from: to, to: to + width },
-        ],
-        range: EditorSelection.range(from - width, to - width),
-      }
-    }
-    if (content.startsWith(token) && content.endsWith(token) && content.length >= 2 * width) {
-      return {
-        changes: { from, to, insert: content.slice(width, -width) },
-        range: EditorSelection.range(from, to - 2 * width),
-      }
-    }
-    return {
-      changes: { from, to, insert: token + content + token },
-      range: EditorSelection.range(from + width, to + width),
-    }
-  })
-  view.dispatch({ ...edit, scrollIntoView: true, userEvent: 'input.format' })
-}
+import { paragraphKeys } from './writing-input'
+import { textCommand, wrap, styles } from './writing-format'
+export { writingInput } from './writing-input'
 
 function styleLines(view: EditorView, name: string) {
   const { doc, selection } = view.state
@@ -154,30 +110,6 @@ function addBlock(view: EditorView, name: string) {
   })
 }
 
-function smartEnter(view: EditorView) {
-  if (view.composing) return false
-  const { doc, selection } = view.state
-  const { head, empty } = selection.main
-  const line = doc.lineAt(head)
-  if (!empty || line.to !== head || selection.ranges.length > 1) return false
-  const fence = line.text.match(/^(\s*)(`{3,}|~{3,}|\$\$)[^\s]*\s*$/)
-  if (!fence) return false
-  const node = syntaxTree(view.state).resolveInner(line.from + fence[1].length + 1)
-  const block = node.name === 'CodeMark' ? node.parent : node
-  if (block && (block.name === 'FencedCode' || block.name === 'BlockMath') && block.from < line.from)
-    return false
-  if (line.number < doc.lines && doc.line(line.number + 1).text.trim()) return false
-  const indent = fence[1]
-  const insert = '\n' + indent + '\n' + indent + fence[2] + (line.number === doc.lines ? '\n' : '')
-  view.dispatch({
-    changes: { from: head, insert },
-    selection: { anchor: head + indent.length + 1 },
-    userEvent: 'input.type',
-    scrollIntoView: true,
-  })
-  return true
-}
-
 function openReplace(view: EditorView) {
   openSearchPanel(view)
   view.dom.querySelector<HTMLInputElement>('.cm-search [name=replace]')?.select()
@@ -186,20 +118,7 @@ function openReplace(view: EditorView) {
 
 export const writingKeys: KeyBinding[] = [
   { key: 'Mod-h', run: openReplace, scope: 'editor search-panel' },
-  { key: 'Enter', run: smartEnter },
-  { key: 'Enter', run: insertNewlineContinueMarkupCommand({ nonTightLists: false }) },
-  { key: 'Backspace', run: deleteMarkupBackward },
-  {
-    key: 'Shift-Enter',
-    run(view) {
-      if (view.composing) return false
-      const node = syntaxTree(view.state).resolveInner(view.state.selection.main.head, -1)
-      if (node.name === 'CodeText' || node.name === 'BlockMath') return false
-      view.dispatch({ ...view.state.replaceSelection('  \n'), scrollIntoView: true, userEvent: 'input.type' })
-      return true
-    },
-  },
-  indentWithTab,
+  ...paragraphKeys,
 ]
 
 export function command(view: EditorView, name: string) {
@@ -208,8 +127,9 @@ export function command(view: EditorView, name: string) {
   if (name === 'undo') undo(view)
   else if (name === 'redo') redo(view)
   else if (name === 'selectAll') selectAll(view)
-  else if (Object.hasOwn(inline, name)) wrap(view, inline[name])
+  else if (Object.hasOwn(styles, name)) wrap(view, styles[name])
   else if (/^(?:h[1-6]|paragraph|quote|ul|ol|task)$/.test(name)) styleLines(view, name)
   else if (/^(?:fence|math|mermaid|rule|table)$/.test(name)) addBlock(view, name)
+  else textCommand(view, name)
   view.focus()
 }

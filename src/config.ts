@@ -4,6 +4,7 @@ export const menus: Record<string, string[]> = {
   文件: [
     'new',
     'open',
+    'quick',
     'folder',
     'recent',
     '-',
@@ -19,7 +20,27 @@ export const menus: Record<string, string[]> = {
     'closeTab',
     'quit',
   ],
-  编辑: ['undo', 'redo', '-', 'selectAll', 'find', 'replace', 'workspace', '-', 'command', 'settings'],
+  编辑: [
+    'undo',
+    'redo',
+    '-',
+    'copyMarkdown',
+    'selectAll',
+    'selectLine',
+    'selectScope',
+    'selectWord',
+    'deleteWord',
+    'jumpSelection',
+    '-',
+    'find',
+    'nextMatch',
+    'prevMatch',
+    'replace',
+    'workspace',
+    '-',
+    'command',
+    'settings',
+  ],
   段落: [
     'paragraph',
     'h1',
@@ -28,11 +49,16 @@ export const menus: Record<string, string[]> = {
     'h4',
     'h5',
     'h6',
+    'headingUp',
+    'headingDown',
     '-',
     'quote',
     'ul',
     'ol',
     'task',
+    'toggleTask',
+    'indent',
+    'outdent',
     '-',
     'fence',
     'math',
@@ -43,12 +69,14 @@ export const menus: Record<string, string[]> = {
   格式: [
     'bold',
     'italic',
+    'underline',
     'strike',
     'highlight',
     'code',
     'sup',
     'sub',
     'inlineMath',
+    'clearFormat',
     '-',
     'link',
     'image',
@@ -61,9 +89,11 @@ export const menus: Record<string, string[]> = {
     '-',
     'sidebar',
     'files',
+    'articles',
     'outline',
     'toolbar',
     'focus',
+    'typewriter',
     'full',
     '-',
     'zoomIn',
@@ -75,6 +105,24 @@ export const menus: Record<string, string[]> = {
   帮助: ['help', 'about'],
 }
 export const names: Record<string, string> = {
+  quick: '快速打开…',
+  selectLine: '选择当前行',
+  selectScope: '选择格式范围',
+  selectWord: '选择词语',
+  deleteWord: '删除词语',
+  jumpSelection: '回到光标位置',
+  copyMarkdown: '复制为 Markdown',
+  headingUp: '提升标题级别',
+  headingDown: '降低标题级别',
+  indent: '增加缩进',
+  outdent: '减少缩进',
+  underline: '下划线',
+  clearFormat: '清除格式',
+  toggleTask: '切换任务状态',
+  articles: '文档列表',
+  typewriter: '打字机模式',
+  nextMatch: '查找下一处',
+  prevMatch: '查找上一处',
   new: '新建文档',
   open: '打开文件…',
   folder: '打开文件夹…',
@@ -152,7 +200,23 @@ export const defaults: Record<string, string> = {
   save: 'Ctrl+S',
   saveAs: 'Ctrl+Shift+S',
   saveAll: 'Ctrl+Alt+S',
-  print: 'Ctrl+P',
+  print: 'Ctrl+Alt+P',
+  quick: 'Ctrl+P',
+  selectLine: 'Ctrl+L',
+  selectScope: 'Ctrl+E',
+  selectWord: 'Ctrl+D',
+  deleteWord: 'Ctrl+Shift+D',
+  jumpSelection: 'Ctrl+J',
+  copyMarkdown: 'Ctrl+Shift+C',
+  headingUp: 'Ctrl+=',
+  headingDown: 'Ctrl+-',
+  indent: 'Ctrl+[',
+  outdent: 'Ctrl+]',
+  underline: 'Ctrl+U',
+  clearFormat: 'Ctrl+\\',
+  toggleTask: 'Ctrl+Shift+Enter',
+  nextMatch: 'F3',
+  prevMatch: 'Shift+F3',
   closeTab: 'Ctrl+W',
   reopen: 'Ctrl+Shift+T',
   undo: 'Ctrl+Z',
@@ -188,9 +252,14 @@ export const defaults: Record<string, string> = {
   preview: 'Ctrl+Shift+R',
   sidebar: 'Ctrl+Shift+L',
   focus: 'F8',
+  typewriter: 'F9',
+  outline: 'Ctrl+Shift+1',
+  articles: 'Ctrl+Shift+2',
+  files: 'Ctrl+Shift+3',
   full: 'F11',
-  zoomIn: 'Ctrl+=',
-  zoomOut: 'Ctrl+-',
+  zoomIn: 'Ctrl+Shift+=',
+  zoomOut: 'Ctrl+Shift+-',
+  reset: 'Ctrl+Shift+0',
   nextTab: 'Ctrl+Tab',
   prevTab: 'Ctrl+Shift+Tab',
 }
@@ -202,7 +271,15 @@ const initial = {
   measure: 760,
   side: true,
   width: 236,
-  toolbar: true,
+  toolbar: false,
+  pairs: true,
+  paragraphs: true,
+  typewriter: false,
+  followClick: true,
+  richPaste: true,
+  sourceCopy: false,
+  suggestions: true,
+  exportBreaks: false,
   panel: 'outline',
   restore: true,
   autosave: false,
@@ -218,7 +295,15 @@ try {
 } catch {
   error('偏好设置读取失败，已使用默认值')
 }
-export const keys = () => ({ ...defaults, ...prefs.keys })
+export function keys() {
+  const bindings = { ...defaults, ...prefs.keys }
+  // A newly introduced default must never mask a user's previous assignment.
+  for (const [key, value] of Object.entries(prefs.keys)) {
+    if (!value) continue
+    for (const other in bindings) if (other !== key && bindings[other] === value) bindings[other] = ''
+  }
+  return bindings
+}
 export const caption = (id: string) => [names[id], keys()[id]].filter(Boolean).join('  ')
 export function keyName(e: KeyboardEvent) {
   const code = e.code
@@ -254,6 +339,7 @@ export function apply() {
   const root = document.documentElement
   root.dataset.theme = prefs.theme
   root.dataset.font = prefs.font
+  document.body.classList.toggle('typewriter', prefs.typewriter)
   root.style.setProperty('--size', prefs.size + 'px')
   root.style.setProperty('--measure', prefs.measure + 'px')
   root.style.setProperty('--side', Math.min(prefs.width, innerWidth * 0.45) + 'px')
@@ -306,11 +392,17 @@ export function runPlugin(i: number, text: string, selection: string): Promise<s
   })
 }
 export async function settings(section: string, changed: () => void) {
-  const tabs: Record<string, string> = { settings: '常规', theme: '外观', keys: '快捷键', plugins: '插件' }
+  const tabs: Record<string, string> = {
+    settings: '常规',
+    writing: '写作',
+    theme: '外观',
+    keys: '快捷键',
+    plugins: '插件',
+  }
   const row = (name: string, control: string) =>
     `<label class="setting"><span>${esc(name)}</span>${control}</label>`
-  const toggle = (k: 'toolbar' | 'restore' | 'autosave') =>
-    `<input type="checkbox" data-toggle="${k}" ${prefs[k] ? 'checked' : ''}>`
+  type Flag = { [P in keyof typeof prefs]: (typeof prefs)[P] extends boolean ? P : never }[keyof typeof prefs]
+  const toggle = (k: Flag) => `<input type="checkbox" data-toggle="${k}" ${prefs[k] ? 'checked' : ''}>`
   const render = () => {
     const page = $('#options')
     $$('#categories button').forEach((b) => b.classList.toggle('active', section === b.dataset.page))
@@ -327,14 +419,16 @@ export async function settings(section: string, changed: () => void) {
         changed()
         toast('最近打开记录已清除')
       }
-      $$('[data-toggle]').forEach(
-        (b) =>
-          (b.onchange = () => {
-            prefs[b.dataset.toggle as 'toolbar' | 'restore' | 'autosave'] = (b as HTMLInputElement).checked
-            apply()
-            changed()
-          }),
-      )
+    } else if (section === 'writing') {
+      page.innerHTML =
+        row('Enter 开始新段落，Shift + Enter 段内换行', toggle('paragraphs')) +
+        row('自动配对括号、引号与选中内容', toggle('pairs')) +
+        row('输入时提示表情、代码语言和标题链接', toggle('suggestions')) +
+        row('粘贴富文本时转换为 Markdown', toggle('richPaste')) +
+        row('普通复制的纯文本保留 Markdown 标记', toggle('sourceCopy')) +
+        row('预览和导出保留单次换行', toggle('exportBreaks')) +
+        row('打字机模式保持光标居中', toggle('typewriter')) +
+        row('打字机模式下，点击也跟随光标', toggle('followClick'))
     } else if (section === 'theme') {
       const palette = prefs.customCSS ? { ...themes, custom: prefs.customName } : themes
       page.innerHTML =
@@ -472,6 +566,14 @@ export async function settings(section: string, changed: () => void) {
           }),
       )
     }
+    $$('[data-toggle]', page).forEach(
+      (b) =>
+        (b.onchange = () => {
+          prefs[b.dataset.toggle as Flag] = (b as HTMLInputElement).checked
+          apply()
+          changed()
+        }),
+    )
     page.scrollTop = 0
   }
   const done = panel(

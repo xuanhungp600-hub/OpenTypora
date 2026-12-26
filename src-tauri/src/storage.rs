@@ -427,11 +427,53 @@ pub async fn list_dir(path: String) -> Outcome<Vec<Entry>> {
     background(move || list(Path::new(&path))).await
 }
 
+// File name lookup does not open or decode any of the documents.
+#[tauri::command]
+pub async fn list_documents(path: String) -> Outcome<Vec<String>> {
+    background(move || {
+        let root = Path::new(&path);
+        check_path(root)?;
+        fs::read_dir(root).map_err(|e| io_error(root, e))?;
+        let mut names = Vec::new();
+        for item in document_tree(root).take(50_000) {
+            if let Ok(full) = path_string(item.path()) {
+                names.push(full);
+                if names.len() >= 10_000 {
+                    break;
+                }
+            }
+        }
+        Ok(names)
+    })
+    .await
+}
+
 #[derive(Serialize, Debug)]
 pub struct Hit {
     path: String,
     line: usize,
     excerpt: String,
+}
+
+fn document_tree(root: &Path) -> impl Iterator<Item = walkdir::DirEntry> {
+    WalkDir::new(root)
+        .follow_links(false)
+        .max_depth(64)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|e| {
+            e.depth() == 0
+                || (!e.file_type().is_symlink()
+                    && (!e.file_type().is_dir()
+                        || (!ignored_dir(e.path())
+                            && e.metadata().is_ok_and(|meta| !is_link(&meta)))))
+        })
+        .flatten()
+        .filter(|e| {
+            e.file_type().is_file()
+                && is_doc(e.path())
+                && e.metadata().is_ok_and(|meta| !is_link(&meta))
+        })
 }
 
 fn search(root: &Path, query: &str, case_sensitive: bool) -> Outcome<Vec<Hit>> {
@@ -446,26 +488,8 @@ fn search(root: &Path, query: &str, case_sensitive: bool) -> Outcome<Vec<Hit>> {
     } else {
         query.to_lowercase()
     };
-    let entries = WalkDir::new(root)
-        .follow_links(false)
-        .max_depth(64)
-        .sort_by_file_name()
-        .into_iter()
-        .filter_entry(|e| {
-            e.depth() == 0
-                || (!e.file_type().is_symlink()
-                    && (!e.file_type().is_dir()
-                        || (!ignored_dir(e.path())
-                            && e.metadata().is_ok_and(|meta| !is_link(&meta)))))
-        });
-    for entry in entries.flatten() {
+    for entry in document_tree(root) {
         let path = entry.path();
-        if !entry.file_type().is_file()
-            || !is_doc(path)
-            || !entry.metadata().is_ok_and(|meta| !is_link(&meta))
-        {
-            continue;
-        }
         let Ok(bytes) = read_limited(path, 8 * MIB) else {
             continue;
         };

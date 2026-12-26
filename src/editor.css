@@ -33,6 +33,32 @@
   max-width: min(var(--measure, 760px), 100% - clamp(36px, 11%, 136px));
   width: 100%;
   margin: 0 auto;
+  min-height: 100%;
+  line-break: auto;
+}
+/* An empty separator between two paragraphs takes less space than a text
+   line. New paragraphs, code blank lines and the IME caret retain full height. */
+.ink-writer.if-live .cm-line:has(> br:only-child):not(:first-child, :last-child, .if-lit, .if-raw) {
+  line-height: 0.83;
+}
+.ink-writer.if-live .cm-line {
+  overflow-wrap: anywhere;
+}
+.ink-writer.if-live .cm-line.if-lit:is(.if-h1, .if-h2, .if-h3, .if-h4, .if-h5, .if-h6) {
+  position: relative;
+}
+.ink-writer.if-live .cm-line.if-lit:is(.if-h1, .if-h2, .if-h3, .if-h4, .if-h5, .if-h6)::before {
+  content: var(--level);
+  display: inline-block;
+  position: absolute;
+  right: calc(100% + 0.8em);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  font: 500 11px/1.3 var(--ui);
+  opacity: 0.68;
+  pointer-events: none;
+  user-select: none;
 }
 .ink-writer .cm-line:is(.if-h1, .if-h2, .if-h3, .if-h4, .if-h5, .if-h6) {
   line-height: 1.44;
@@ -44,21 +70,27 @@
   padding-top: 0;
 }
 .ink-writer .if-h1 {
+  --level: 'H1';
   font-size: 2em;
 }
 .ink-writer .if-h2 {
+  --level: 'H2';
   font-size: 1.54em;
 }
 .ink-writer .if-h3 {
+  --level: 'H3';
   font-size: 1.28em;
 }
 .ink-writer .if-h4 {
+  --level: 'H4';
   font-size: 1.12em;
 }
 .ink-writer .if-h5 {
+  --level: 'H5';
   font-size: 1em;
 }
 .ink-writer .if-h6 {
+  --level: 'H6';
   font-size: 0.92em;
   color: var(--muted);
 }
@@ -107,6 +139,10 @@
 .ink-writer .if-em {
   font-style: italic;
 }
+.ink-writer .if-underline {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
 .ink-writer .if-strike {
   text-decoration: line-through;
   color: var(--muted);
@@ -128,8 +164,10 @@
 }
 .ink-writer .if-syntax {
   color: var(--muted);
-  opacity: 0.7;
+  opacity: 0.74;
   font-weight: normal;
+  font-style: normal;
+  font-size: 0.84em;
 }
 .ink-writer .if-link {
   color: var(--accent);
@@ -169,6 +207,35 @@
 }
 .ink-writer .if-block {
   display: flow-root;
+}
+.ink-writer .if-block > :first-child {
+  margin-top: 0.32em;
+}
+.ink-writer .if-block > :last-child {
+  margin-bottom: 0.32em;
+}
+.ink-writer .cm-tooltip.if-math-preview {
+  max-width: min(76vw, 640px);
+  max-height: 30vh;
+  overflow: auto;
+  pointer-events: none;
+  border-radius: 7px;
+  padding: 8px 13px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+.ink-writer .if-math-preview .math-display,
+.ink-writer .if-math-preview .katex-display {
+  margin: 0;
+}
+.ink-writer .if-math-preview.if-pending {
+  font: 12px/1.5 var(--ui);
+  color: var(--muted);
+}
+.ink-writer:not(.cm-focused) .if-math-preview {
+  visibility: hidden;
 }
 .ink-writer .if-block :is(img, figure, .math-display, hr) {
   cursor: pointer;
@@ -327,4 +394,23 @@
 }
 .ink-writer .cm-searchMatch-selected {
   background: #ef914f9c;
+}
+
+/* A focused paragraph includes all its wrapped lines. Table input remains
+   outside the editable content and is never affected by dimming. */
+body.focus .ink-writer.if-live .cm-content > :is(.cm-line:not(.if-lit), .if-block, .if-grid:not(.if-editing)),
+body.focus .ink-writer.if-source .cm-content > .cm-line:not(.cm-activeLine) {
+  opacity: 0.33;
+}
+body.focus .ink-writer:is(.if-live, .if-source) .cm-content > :is(.cm-line, .if-block, .if-grid):hover {
+  opacity: 0.8;
+}
+body.focus .ink-writer:is(.if-live, .if-source) .cm-content > :is(.if-lit, .cm-activeLine, .if-editing):hover,
+body.focus .ink-writer:is(.if-live, .if-source) .cm-content > .cm-line:has(.cm-searchMatch-selected) {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  body.focus .ink-writer .cm-content > :is(.cm-line, .if-block, .if-grid) {
+    transition: opacity 100ms ease;
+  }
 }
